@@ -12,7 +12,11 @@ PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    async_add_entities([OnTourSensor(entry.runtime_data, "en_tournee")])
+    manager = entry.runtime_data
+    entities = [OnTourSensor(manager, "en_tournee")]
+    if manager.work_zone:
+        entities.append(CommutingSensor(manager, "en_trajet"))
+    async_add_entities(entities)
 
 
 class OnTourSensor(TourEntity, BinarySensorEntity):
@@ -30,3 +34,11 @@ class OnTourSensor(TourEntity, BinarySensorEntity):
             "distance_km": round(trip.distance_m / 1000, 2),
             "arrets": trip.stops,
         }
+
+
+class CommutingSensor(TourEntity, BinarySensorEntity):
+    """Trajet maison ↔ travail en cours."""
+
+    @property
+    def is_on(self) -> bool:
+        return self.manager.tracker.commuting

@@ -74,7 +74,11 @@ SENSORS: tuple[TourSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=2,
         value_fn=lambda m: round(
-            m.tracker.state.today.distance_m / 1000 * m.consumption_wh_km / 1000, 3
+            (m.tracker.state.today.distance_m + m.tracker.state.today.commute_distance_m)
+            / 1000
+            * m.consumption_wh_km
+            / 1000,
+            3,
         ),
     ),
     TourSensorDescription(
@@ -109,9 +113,38 @@ SENSORS: tuple[TourSensorDescription, ...] = (
 )
 
 
+COMMUTE_SENSORS: tuple[TourSensorDescription, ...] = (
+    TourSensorDescription(
+        key="trajet_distance_aujourdhui",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        value_fn=lambda m: _km(m.tracker.state.today.commute_distance_m),
+    ),
+    TourSensorDescription(
+        key="trajet_temps_aujourdhui",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=0,
+        value_fn=lambda m: round(m.tracker.state.today.commute_seconds / 60, 1),
+    ),
+    TourSensorDescription(
+        key="trajet_distance_semaine",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        value_fn=lambda m: _km(m.tracker.state.this_week.commute_distance_m),
+    ),
+)
+
+
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     manager = entry.runtime_data
-    async_add_entities(TourSensor(manager, d) for d in SENSORS)
+    descriptions = SENSORS + (COMMUTE_SENSORS if manager.work_zone else ())
+    async_add_entities(TourSensor(manager, d) for d in descriptions)
 
 
 class TourSensor(TourEntity, SensorEntity):

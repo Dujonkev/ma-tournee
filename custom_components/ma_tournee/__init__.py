@@ -18,6 +18,8 @@ from .const import (
     CONF_MAX_ACCURACY,
     CONF_STOP_MINUTES,
     CONF_TRACKER,
+    CONF_WORK_ZONE,
+    ZONE_MARGIN_M,
     DEFAULT_CONSUMPTION,
     DEFAULT_MAX_ACCURACY,
     DEFAULT_STOP_MINUTES,
@@ -26,7 +28,7 @@ from .const import (
     SIGNAL_UPDATE,
     STORAGE_VERSION,
 )
-from .tracker import TourState, TourTracker
+from .tracker import AWAY, HOME, WORK, TourState, TourTracker, haversine_m
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +42,10 @@ class TourManager:
         self.hass = hass
         self.entry = entry
         self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
-        self.tracker = TourTracker(stop_minutes=self._opt(CONF_STOP_MINUTES, DEFAULT_STOP_MINUTES))
+        self.tracker = TourTracker(
+            stop_minutes=self._opt(CONF_STOP_MINUTES, DEFAULT_STOP_MINUTES),
+            has_work=bool(self.work_zone),
+        )
 
     def _opt(self, key: str, default):
         return self.entry.options.get(key, self.entry.data.get(key, default))
@@ -48,6 +53,27 @@ class TourManager:
     @property
     def tracker_entity(self) -> str:
         return self.entry.data[CONF_TRACKER]
+
+    @property
+    def work_zone(self) -> str | None:
+        return self._opt(CONF_WORK_ZONE, None) or None
+
+    def _in_zone(self, zone_id: str, lat: float | None, lon: float | None) -> bool:
+        zone = self.hass.states.get(zone_id)
+        if zone is None or lat is None or lon is None:
+            return False
+        radius = float(zone.attributes.get("radius", 100)) + ZONE_MARGIN_M
+        return haversine_m(lat, lon, zone.attributes["latitude"], zone.attributes["longitude"]) <= radius
+
+    def _place(self, state, lat, lon) -> str:
+        if state.state == STATE_HOME:
+            return HOME
+        work = self.work_zone
+        if work:
+            zone = self.hass.states.get(work)
+            if self._in_zone(work, lat, lon) or (zone and state.state == zone.name):
+                return WORK
+        return AWAY
 
     @property
     def consumption_wh_km(self) -> float:
@@ -92,10 +118,11 @@ class TourManager:
         self.tracker.roll_periods(dt_util.as_local(now))
         lat = state.attributes.get(ATTR_LATITUDE)
         lon = state.attributes.get(ATTR_LONGITUDE)
+        place = self._place(state, lat, lon)
         accuracy = state.attributes.get(ATTR_GPS_ACCURACY)
         if accuracy is not None and accuracy > self._opt(CONF_MAX_ACCURACY, DEFAULT_MAX_ACCURACY):
             lat = lon = None  # position trop imprécise pour compter des km
-        if self.tracker.update(now, state.state == STATE_HOME, lat, lon):
+        if self.tracker.update(now, place, lat, lon):
             self._save()
         self._notify()
 

@@ -34,6 +34,13 @@ cards:
         name: À recharger
         color: green
         vertical: true
+  - type: tile
+    entity: sensor.ma_tournee_trajet_maison_travail_aujourd_hui
+    name: Trajet maison ↔ Cosmo (à part)
+    icon: mdi:home-export-outline
+    color: blue-grey
+    state_content:
+      - state
   - type: statistics-graph
     title: Km par jour
     chart_type: bar

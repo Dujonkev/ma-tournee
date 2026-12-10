@@ -6,6 +6,12 @@
         "state": {
           "off": "mdi:home"
         }
+      },
+      "en_trajet": {
+        "default": "mdi:home-switch",
+        "state": {
+          "off": "mdi:home-switch-outline"
+        }
       }
     },
     "sensor": {
@@ -35,6 +41,15 @@
       },
       "derniere_tournee_duree": {
         "default": "mdi:clock-end"
+      },
+      "trajet_distance_aujourdhui": {
+        "default": "mdi:home-export-outline"
+      },
+      "trajet_temps_aujourdhui": {
+        "default": "mdi:clock-time-four-outline"
+      },
+      "trajet_distance_semaine": {
+        "default": "mdi:calendar-week-outline"
       }
     }
   }

@@ -2,8 +2,12 @@
 
 # Ma tournée pour Home Assistant
 
-Suis tes **tournées de livraison en scooter** à partir de son traceur GPS : une tournée
-commence quand le scooter quitte la maison et se termine quand il revient.
+Suis tes **tournées de livraison en scooter** à partir de son traceur GPS.
+
+Avec un **lieu de travail** (une zone, par exemple le restaurant) : une tournée part du travail
+et y revient, et le **trajet maison ↔ travail est compté à part** (km et temps). Un départ du
+travail qui finit à la maison sans aucun arrêt est aussi compté comme trajet de retour.
+Sans lieu de travail : une tournée part de la maison et se termine au retour.
 
 ## Ce que tu obtiens
 
@@ -14,7 +18,10 @@ commence quand le scooter quitte la maison et se termine quand il revient.
 | `sensor` Temps dehors aujourd'hui | Minutes passées en tournée |
 | `sensor` Arrêts aujourd'hui | Arrêts de plus de 3 min (≈ livraisons) |
 | `sensor` Tournées aujourd'hui | Nombre de départs |
-| `sensor` Énergie estimée aujourd'hui | kWh à recharger (km × consommation réglée) |
+| `sensor` Énergie estimée aujourd'hui | kWh à recharger (tous les km × consommation réglée) |
+| `binary_sensor` Trajet maison ↔ travail | Allumé pendant le trajet (avec un lieu de travail) |
+| `sensor` Trajet maison ↔ travail aujourd'hui / cette semaine | Km de trajet, à part des tournées |
+| `sensor` Temps de trajet aujourd'hui | Minutes de trajet maison ↔ travail |
 | `sensor` Distance / temps cette semaine | Cumul du lundi au dimanche |
 | `sensor` Dernière tournée : distance, durée | Avec heure de départ, de retour et nombre d'arrêts |
 
@@ -33,6 +40,7 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 
 | Réglage | Par défaut | Rôle |
 |---|---|---|
+| Lieu de travail | — | Zone d'où partent les tournées ; les trajets depuis la maison sont comptés à part |
 | Arrêt compté après | 3 min | Immobile dans un rayon de 60 m = un arrêt |
 | Consommation | 40 Wh/km | Pour estimer l'énergie à recharger |
 | Précision GPS minimale | 100 m | Positions moins précises ignorées pour les km |

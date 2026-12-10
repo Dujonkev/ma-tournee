@@ -9,13 +9,15 @@
           "tracker": "Scooter tracker",
           "stop_minutes": "Stop counted after",
           "consumption": "Scooter consumption",
-          "max_accuracy": "Minimum GPS accuracy"
+          "max_accuracy": "Minimum GPS accuracy",
+          "work_zone": "Workplace (tours start here)"
         },
         "data_description": {
           "tracker": "A device_tracker or person with a GPS position (state \"home\" at home).",
           "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery).",
           "consumption": "Used to estimate the energy to recharge.",
-          "max_accuracy": "Less accurate positions are ignored for distance."
+          "max_accuracy": "Less accurate positions are ignored for distance.",
+          "work_zone": "Zone tours start from (e.g. the restaurant). Trips from home are then counted separately. Empty = tours start from home."
         }
       }
     },
@@ -30,12 +32,14 @@
         "data": {
           "stop_minutes": "Stop counted after",
           "consumption": "Scooter consumption",
-          "max_accuracy": "Minimum GPS accuracy"
+          "max_accuracy": "Minimum GPS accuracy",
+          "work_zone": "Workplace (tours start here)"
         },
         "data_description": {
           "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery).",
           "consumption": "Used to estimate the energy to recharge.",
-          "max_accuracy": "Less accurate positions are ignored for distance."
+          "max_accuracy": "Less accurate positions are ignored for distance.",
+          "work_zone": "Zone tours start from (e.g. the restaurant). Trips from home are then counted separately. Empty = tours start from home."
         }
       }
     }
@@ -44,6 +48,9 @@
     "binary_sensor": {
       "en_tournee": {
         "name": "On tour"
+      },
+      "en_trajet": {
+        "name": "Commuting"
       }
     },
     "sensor": {
@@ -73,6 +80,15 @@
       },
       "derniere_tournee_duree": {
         "name": "Last tour duration"
+      },
+      "trajet_distance_aujourdhui": {
+        "name": "Commute distance today"
+      },
+      "trajet_temps_aujourdhui": {
+        "name": "Commute time today"
+      },
+      "trajet_distance_semaine": {
+        "name": "Commute distance this week"
       }
     }
   }

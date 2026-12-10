@@ -9,6 +9,8 @@ CONF_TRACKER = "tracker"
 CONF_STOP_MINUTES = "stop_minutes"
 CONF_CONSUMPTION = "consumption"
 CONF_MAX_ACCURACY = "max_accuracy"
+CONF_WORK_ZONE = "work_zone"
+ZONE_MARGIN_M = 60  # marge GPS autour des zones (parking…)
 
 DEFAULT_NAME = "Ma tournée"
 DEFAULT_STOP_MINUTES = 3

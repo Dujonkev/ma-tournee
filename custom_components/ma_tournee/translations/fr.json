@@ -9,13 +9,15 @@
           "tracker": "Traceur du scooter",
           "stop_minutes": "Arrêt compté après",
           "consumption": "Consommation du scooter",
-          "max_accuracy": "Précision GPS minimale"
+          "max_accuracy": "Précision GPS minimale",
+          "work_zone": "Lieu de travail (départ des tournées)"
         },
         "data_description": {
           "tracker": "Un device_tracker ou une personne avec une position GPS (état « home » à la maison).",
           "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison).",
           "consumption": "Pour estimer l'énergie à recharger.",
-          "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km."
+          "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km.",
+          "work_zone": "Zone d'où partent les tournées (ex. le restaurant). Les trajets depuis la maison sont alors comptés à part. Vide = les tournées partent de la maison."
         }
       }
     },
@@ -30,12 +32,14 @@
         "data": {
           "stop_minutes": "Arrêt compté après",
           "consumption": "Consommation du scooter",
-          "max_accuracy": "Précision GPS minimale"
+          "max_accuracy": "Précision GPS minimale",
+          "work_zone": "Lieu de travail (départ des tournées)"
         },
         "data_description": {
           "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison).",
           "consumption": "Pour estimer l'énergie à recharger.",
-          "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km."
+          "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km.",
+          "work_zone": "Zone d'où partent les tournées (ex. le restaurant). Les trajets depuis la maison sont alors comptés à part. Vide = les tournées partent de la maison."
         }
       }
     }
@@ -44,6 +48,9 @@
     "binary_sensor": {
       "en_tournee": {
         "name": "En tournée"
+      },
+      "en_trajet": {
+        "name": "Trajet maison ↔ travail"
       }
     },
     "sensor": {
@@ -73,6 +80,15 @@
       },
       "derniere_tournee_duree": {
         "name": "Dernière tournée : durée"
+      },
+      "trajet_distance_aujourdhui": {
+        "name": "Trajet maison ↔ travail aujourd'hui"
+      },
+      "trajet_temps_aujourdhui": {
+        "name": "Temps de trajet aujourd'hui"
+      },
+      "trajet_distance_semaine": {
+        "name": "Trajet maison ↔ travail cette semaine"
       }
     }
   }

@@ -69,3 +69,42 @@ async def test_config_flow(hass):
     )
     assert result["type"] == "create_entry"
     assert result["title"] == "Tournée Cosmo"
+
+
+async def test_work_zone_splits_commute(hass, freezer):
+    hass.states.async_set(
+        "zone.cosmo", "0", {"latitude": 43.5813, "longitude": 6.9975, "radius": 40, "friendly_name": "Cosmo"}
+    )
+    _pos(hass, "home", 0)
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Ma tournée", unique_id=TRACKER,
+        data={"tracker": TRACKER}, options={"work_zone": "zone.cosmo"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    commuting = _eid(hass, "binary_sensor", "en_trajet", entry)
+    on_tour = _eid(hass, "binary_sensor", "en_tournee", entry)
+
+    _pos(hass, "not_home", 500)
+    await hass.async_block_till_done()
+    assert hass.states.get(commuting).state == "on"
+    assert hass.states.get(on_tour).state == "off"
+
+    freezer.tick(timedelta(minutes=8))
+    hass.states.async_set(
+        TRACKER, "Cosmo", {"latitude": 43.5813, "longitude": 6.9975, "gps_accuracy": 10}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(commuting).state == "off"
+    commute_km = float(hass.states.get(_eid(hass, "sensor", "trajet_distance_aujourdhui", entry)).state)
+    assert commute_km > 3
+    assert float(hass.states.get(_eid(hass, "sensor", "distance_aujourdhui", entry)).state) == 0
+
+    freezer.tick(timedelta(minutes=5))
+    hass.states.async_set(
+        TRACKER, "not_home", {"latitude": 43.5813 + 0.01, "longitude": 6.9975, "gps_accuracy": 10}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(on_tour).state == "on"
+    assert await hass.config_entries.async_unload(entry.entry_id)

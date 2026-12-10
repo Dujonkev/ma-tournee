@@ -16,6 +16,7 @@ from .const import (
     CONF_MAX_ACCURACY,
     CONF_STOP_MINUTES,
     CONF_TRACKER,
+    CONF_WORK_ZONE,
     DEFAULT_CONSUMPTION,
     DEFAULT_MAX_ACCURACY,
     DEFAULT_NAME,
@@ -35,6 +36,9 @@ def _box(min_: float, max_: float, step: float, unit: str) -> selector.NumberSel
 
 def _options_schema(values: dict[str, Any]) -> dict:
     return {
+        vol.Optional(
+            CONF_WORK_ZONE, description={"suggested_value": values.get(CONF_WORK_ZONE)}
+        ): selector.EntitySelector(selector.EntitySelectorConfig(domain="zone")),
         vol.Required(
             CONF_STOP_MINUTES, default=values.get(CONF_STOP_MINUTES, DEFAULT_STOP_MINUTES)
         ): _box(1, 30, 1, "min"),

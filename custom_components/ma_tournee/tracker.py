@@ -27,6 +27,9 @@ class Totals:
     seconds: float = 0.0
     stops: int = 0
     trips: int = 0
+    # Trajets maison ↔ travail, comptés à part.
+    commute_distance_m: float = 0.0
+    commute_seconds: float = 0.0
 
 
 @dataclass
@@ -54,6 +57,9 @@ class TourState:
     this_week: Totals = field(default_factory=Totals)
     current: Trip | None = None
     last: Trip | None = None
+    # « tournee » (parti du travail), « trajet » (parti de la maison) ou None.
+    mode: str | None = None
+    last_place: str | None = None
     # Dernière position retenue et début de l'immobilité en cours.
     last_lat: float | None = None
     last_lon: float | None = None
@@ -73,19 +79,41 @@ class TourState:
         state.this_week = Totals(**data.get("this_week", {}))
         state.current = Trip(**data["current"]) if data.get("current") else None
         state.last = Trip(**data["last"]) if data.get("last") else None
+        if state.current is not None and state.mode is None:
+            state.mode = "tournee"  # historique d'avant la v1.1
         return state
 
 
-class TourTracker:
-    """Machine à états d'une tournée (sans dépendance à Home Assistant)."""
+HOME = "home"
+WORK = "work"
+AWAY = "away"
+MODE_TOUR = "tournee"
+MODE_COMMUTE = "trajet"
 
-    def __init__(self, state: TourState | None = None, stop_minutes: float = 3) -> None:
+
+class TourTracker:
+    """Machine à états des tournées (sans dépendance à Home Assistant).
+
+    Avec un lieu de travail : une tournée part du travail et y revient ;
+    les trajets qui partent de la maison sont des trajets domicile-travail,
+    comptés à part. Sans lieu de travail : tout départ de la maison est une
+    tournée.
+    """
+
+    def __init__(
+        self, state: TourState | None = None, stop_minutes: float = 3, has_work: bool = False
+    ) -> None:
         self.state = state or TourState()
         self.stop_minutes = stop_minutes
+        self.has_work = has_work
 
     @property
     def active(self) -> bool:
-        return self.state.current is not None
+        return self.state.mode == MODE_TOUR
+
+    @property
+    def commuting(self) -> bool:
+        return self.state.mode == MODE_COMMUTE
 
     def roll_periods(self, local_now: datetime) -> None:
         """Remet à zéro le jour / la semaine quand ils changent."""
@@ -99,37 +127,70 @@ class TourTracker:
             self.state.week = week
             self.state.this_week = Totals()
 
-    def _add(self, distance: float = 0, seconds: float = 0, stops: int = 0, trips: int = 0) -> None:
+    def _add(self, **values: float) -> None:
         for totals in (self.state.today, self.state.this_week):
-            totals.distance_m += distance
-            totals.seconds += seconds
-            totals.stops += stops
-            totals.trips += trips
+            for key, value in values.items():
+                setattr(totals, key, getattr(totals, key) + value)
+
+    def _add_time(self, seconds: float) -> None:
+        if self.state.mode == MODE_TOUR:
+            self._add(seconds=seconds)
+        elif self.state.mode == MODE_COMMUTE:
+            self._add(commute_seconds=seconds)
+
+    def _add_distance(self, meters: float) -> None:
+        if self.state.mode == MODE_TOUR:
+            if self.state.current is not None:
+                self.state.current.distance_m += meters
+            self._add(distance_m=meters)
+        elif self.state.mode == MODE_COMMUTE:
+            self._add(commute_distance_m=meters)
 
     def update(
-        self, now: datetime, at_home: bool, lat: float | None, lon: float | None
+        self, now: datetime, place: str, lat: float | None, lon: float | None
     ) -> bool:
-        """Nouvelle position du traceur. Renvoie True si quelque chose a changé."""
-        s = self.state
-        if at_home:
-            if s.current is None:
-                return False
-            # Retour à la maison : fin de tournée.
-            self._add(seconds=self._elapsed_since_last(now))
-            s.current.end = now.isoformat()
-            s.last = s.current
-            s.current = None
-            self._reset_position(lat, lon, now)
-            return True
+        """Nouvelle position. ``place`` : "home", "work" ou "away".
 
-        changed = False
-        if s.current is None:
-            s.current = Trip(start=now.isoformat())
-            self._add(trips=1)
+        Renvoie True si quelque chose a changé.
+        """
+        s = self.state
+        if place in (HOME, WORK):
+            changed = s.mode is not None or s.last_place != place
+            if s.mode is not None:
+                self._add_last_leg(now, lat, lon)
+                self._add_time(self._elapsed_since_last(now))
+                if s.mode == MODE_TOUR and s.current is not None:
+                    s.current.end = now.isoformat()
+                    if self.has_work and place == HOME and s.current.stops == 0:
+                        # Parti du travail, rentré à la maison sans livraison :
+                        # c'était le trajet du retour, pas une tournée.
+                        trip = s.current
+                        seconds = trip.duration_s(now)
+                        self._add(
+                            trips=-1,
+                            distance_m=-trip.distance_m,
+                            seconds=-seconds,
+                            commute_distance_m=trip.distance_m,
+                            commute_seconds=seconds,
+                        )
+                    else:
+                        s.last = s.current
+                    s.current = None
+                s.mode = None
+            s.last_place = place
+            self._reset_position(lat, lon, now)
+            return changed
+
+        if s.mode is None:
+            from_work = s.last_place == WORK
+            s.mode = MODE_TOUR if (from_work or not self.has_work) else MODE_COMMUTE
+            if s.mode == MODE_TOUR:
+                s.current = Trip(start=now.isoformat())
+                self._add(trips=1)
             self._reset_position(lat, lon, now)
             changed = True
         else:
-            self._add(seconds=self._elapsed_since_last(now))
+            self._add_time(self._elapsed_since_last(now))
             changed = True
 
         if lat is None or lon is None:
@@ -143,14 +204,15 @@ class TourTracker:
             if step >= MIN_MOVE_M:
                 # Un saut aberrant (> 120 km/h) déplace le point sans compter de km.
                 if speed <= MAX_SPEED_KMH:
-                    s.current.distance_m += step
-                    self._add(distance=step)
+                    self._add_distance(step)
                 s.last_lat, s.last_lon = lat, lon
         else:
             s.last_lat, s.last_lon = lat, lon
         s.last_time = now.isoformat()
 
-        # Arrêts : immobile dans un rayon de 60 m pendant `stop_minutes`.
+        # Arrêts (livraisons) : seulement en tournée.
+        if s.mode != MODE_TOUR:
+            return changed
         if s.anchor_lat is None or haversine_m(s.anchor_lat, s.anchor_lon, lat, lon) > STOP_RADIUS_M:
             s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
             s.stop_counted = False
@@ -158,15 +220,26 @@ class TourTracker:
             now - datetime.fromisoformat(s.anchor_time)
         ) >= timedelta(minutes=self.stop_minutes):
             s.stop_counted = True
-            s.current.stops += 1
+            if s.current is not None:
+                s.current.stops += 1
             self._add(stops=1)
         return changed
 
+    def _add_last_leg(self, now: datetime, lat: float | None, lon: float | None) -> None:
+        """Dernier bout de chemin jusqu'à l'arrivée (maison / travail)."""
+        s = self.state
+        if None in (lat, lon, s.last_lat, s.last_lon) or not s.last_time:
+            return
+        step = haversine_m(s.last_lat, s.last_lon, lat, lon)
+        dt = (now - datetime.fromisoformat(s.last_time)).total_seconds()
+        if step >= MIN_MOVE_M and dt > 0 and step / dt * 3.6 <= MAX_SPEED_KMH:
+            self._add_distance(step)
+
     def tick(self, now: datetime) -> bool:
         """Appelé régulièrement : fait avancer la durée même sans nouvelle position."""
-        if self.state.current is None:
+        if self.state.mode is None:
             return False
-        self._add(seconds=self._elapsed_since_last(now))
+        self._add_time(self._elapsed_since_last(now))
         self.state.last_time = now.isoformat()
         return True
 
