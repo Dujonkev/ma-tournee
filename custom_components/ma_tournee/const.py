@@ -1,0 +1,23 @@
+"""Constantes de Ma tournée."""
+
+from __future__ import annotations
+
+DOMAIN = "ma_tournee"
+PLATFORMS = ["binary_sensor", "sensor"]
+
+CONF_TRACKER = "tracker"
+CONF_STOP_MINUTES = "stop_minutes"
+CONF_CONSUMPTION = "consumption"
+CONF_MAX_ACCURACY = "max_accuracy"
+
+DEFAULT_NAME = "Ma tournée"
+DEFAULT_STOP_MINUTES = 3
+DEFAULT_CONSUMPTION = 40  # Wh/km, scooter électrique 50 cm³ équivalent
+DEFAULT_MAX_ACCURACY = 100  # m : positions moins précises ignorées
+
+STOP_RADIUS_M = 60  # rester dans ce rayon = à l'arrêt
+MIN_MOVE_M = 15  # bruit GPS ignoré en dessous
+MAX_SPEED_KMH = 120  # saut de position aberrant ignoré au-dessus
+
+SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"
+STORAGE_VERSION = 1

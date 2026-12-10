@@ -1,0 +1,55 @@
+# Carte « Ma tournée » prête à l'emploi (cartes natives de Home Assistant uniquement).
+# Tableau de bord → ✏️ Modifier → + Ajouter une carte → Manuel, puis colle ce YAML.
+type: vertical-stack
+cards:
+  - type: heading
+    heading: Ma tournée
+    icon: mdi:moped
+    badges:
+      - type: entity
+        entity: binary_sensor.ma_tournee_en_tournee
+        show_state: true
+        color: deep-orange
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.ma_tournee_distance_aujourd_hui
+        name: Km ce soir
+        color: deep-orange
+        vertical: true
+      - type: tile
+        entity: sensor.ma_tournee_temps_dehors_aujourd_hui
+        name: Temps dehors
+        color: pink
+        vertical: true
+      - type: tile
+        entity: sensor.ma_tournee_arrets_aujourd_hui
+        name: Livraisons (arrêts)
+        color: amber
+        vertical: true
+      - type: tile
+        entity: sensor.ma_tournee_energie_estimee_aujourd_hui
+        name: À recharger
+        color: green
+        vertical: true
+  - type: statistics-graph
+    title: Km par jour
+    chart_type: bar
+    period: day
+    days_to_show: 14
+    stat_types: [change]
+    entities:
+      - entity: sensor.ma_tournee_distance_aujourd_hui
+        name: Km
+  - type: glance
+    title: Cette semaine
+    columns: 3
+    entities:
+      - entity: sensor.ma_tournee_distance_cette_semaine
+        name: Km
+      - entity: sensor.ma_tournee_temps_dehors_cette_semaine
+        name: Heures
+      - entity: sensor.ma_tournee_derniere_tournee_distance
+        name: Dernière

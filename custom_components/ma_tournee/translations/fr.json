@@ -1,0 +1,79 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ma tournée",
+        "description": "Suis tes tournées à partir du traceur GPS de ton scooter : une tournée commence quand il quitte la maison et se termine à son retour.",
+        "data": {
+          "name": "Nom",
+          "tracker": "Traceur du scooter",
+          "stop_minutes": "Arrêt compté après",
+          "consumption": "Consommation du scooter",
+          "max_accuracy": "Précision GPS minimale"
+        },
+        "data_description": {
+          "tracker": "Un device_tracker ou une personne avec une position GPS (état « home » à la maison).",
+          "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison).",
+          "consumption": "Pour estimer l'énergie à recharger.",
+          "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Ce traceur est déjà suivi."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ma tournée",
+        "data": {
+          "stop_minutes": "Arrêt compté après",
+          "consumption": "Consommation du scooter",
+          "max_accuracy": "Précision GPS minimale"
+        },
+        "data_description": {
+          "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison).",
+          "consumption": "Pour estimer l'énergie à recharger.",
+          "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "en_tournee": {
+        "name": "En tournée"
+      }
+    },
+    "sensor": {
+      "distance_aujourdhui": {
+        "name": "Distance aujourd'hui"
+      },
+      "temps_dehors_aujourdhui": {
+        "name": "Temps dehors aujourd'hui"
+      },
+      "arrets_aujourdhui": {
+        "name": "Arrêts aujourd'hui"
+      },
+      "tournees_aujourdhui": {
+        "name": "Tournées aujourd'hui"
+      },
+      "energie_aujourdhui": {
+        "name": "Énergie estimée aujourd'hui"
+      },
+      "distance_semaine": {
+        "name": "Distance cette semaine"
+      },
+      "temps_dehors_semaine": {
+        "name": "Temps dehors cette semaine"
+      },
+      "derniere_tournee_distance": {
+        "name": "Dernière tournée : distance"
+      },
+      "derniere_tournee_duree": {
+        "name": "Dernière tournée : durée"
+      }
+    }
+  }
+}

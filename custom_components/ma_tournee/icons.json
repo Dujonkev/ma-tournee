@@ -1,0 +1,41 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "en_tournee": {
+        "default": "mdi:moped",
+        "state": {
+          "off": "mdi:home"
+        }
+      }
+    },
+    "sensor": {
+      "distance_aujourdhui": {
+        "default": "mdi:map-marker-distance"
+      },
+      "temps_dehors_aujourdhui": {
+        "default": "mdi:timer-outline"
+      },
+      "arrets_aujourdhui": {
+        "default": "mdi:package-variant-closed-check"
+      },
+      "tournees_aujourdhui": {
+        "default": "mdi:counter"
+      },
+      "energie_aujourdhui": {
+        "default": "mdi:battery-charging"
+      },
+      "distance_semaine": {
+        "default": "mdi:calendar-week"
+      },
+      "temps_dehors_semaine": {
+        "default": "mdi:calendar-clock"
+      },
+      "derniere_tournee_distance": {
+        "default": "mdi:map-marker-path"
+      },
+      "derniere_tournee_duree": {
+        "default": "mdi:clock-end"
+      }
+    }
+  }
+}

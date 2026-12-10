@@ -1,0 +1,79 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ma tournée",
+        "description": "Track your delivery tours from your scooter's GPS tracker: a tour starts when it leaves home and ends when it comes back.",
+        "data": {
+          "name": "Name",
+          "tracker": "Scooter tracker",
+          "stop_minutes": "Stop counted after",
+          "consumption": "Scooter consumption",
+          "max_accuracy": "Minimum GPS accuracy"
+        },
+        "data_description": {
+          "tracker": "A device_tracker or person with a GPS position (state \"home\" at home).",
+          "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery).",
+          "consumption": "Used to estimate the energy to recharge.",
+          "max_accuracy": "Less accurate positions are ignored for distance."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This tracker is already tracked."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ma tournée",
+        "data": {
+          "stop_minutes": "Stop counted after",
+          "consumption": "Scooter consumption",
+          "max_accuracy": "Minimum GPS accuracy"
+        },
+        "data_description": {
+          "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery).",
+          "consumption": "Used to estimate the energy to recharge.",
+          "max_accuracy": "Less accurate positions are ignored for distance."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "en_tournee": {
+        "name": "On tour"
+      }
+    },
+    "sensor": {
+      "distance_aujourdhui": {
+        "name": "Distance today"
+      },
+      "temps_dehors_aujourdhui": {
+        "name": "Time out today"
+      },
+      "arrets_aujourdhui": {
+        "name": "Stops today"
+      },
+      "tournees_aujourdhui": {
+        "name": "Tours today"
+      },
+      "energie_aujourdhui": {
+        "name": "Estimated energy today"
+      },
+      "distance_semaine": {
+        "name": "Distance this week"
+      },
+      "temps_dehors_semaine": {
+        "name": "Time out this week"
+      },
+      "derniere_tournee_distance": {
+        "name": "Last tour distance"
+      },
+      "derniere_tournee_duree": {
+        "name": "Last tour duration"
+      }
+    }
+  }
+}

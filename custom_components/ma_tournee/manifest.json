@@ -1,0 +1,12 @@
+{
+  "domain": "ma_tournee",
+  "name": "Ma tournée",
+  "codeowners": ["@Dujonkev"],
+  "config_flow": true,
+  "documentation": "https://github.com/Dujonkev/ma-tournee",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Dujonkev/ma-tournee/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
