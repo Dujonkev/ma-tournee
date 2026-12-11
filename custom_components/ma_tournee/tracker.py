@@ -40,6 +40,12 @@ class Trip:
     end: str | None = None
     distance_m: float = 0.0
     stops: int = 0
+    # Parts of this active trip recorded in the current day/week. These reset
+    # with the totals so a later reclassification never subtracts prior periods.
+    today_distance_m: float = 0.0
+    today_seconds: float = 0.0
+    week_distance_m: float = 0.0
+    week_seconds: float = 0.0
 
     def duration_s(self, now: datetime) -> float:
         start = datetime.fromisoformat(self.start)
@@ -123,9 +129,15 @@ class TourTracker:
         if self.state.day != day:
             self.state.day = day
             self.state.today = Totals()
+            if self.state.current is not None:
+                self.state.current.today_distance_m = 0.0
+                self.state.current.today_seconds = 0.0
         if self.state.week != week:
             self.state.week = week
             self.state.this_week = Totals()
+            if self.state.current is not None:
+                self.state.current.week_distance_m = 0.0
+                self.state.current.week_seconds = 0.0
 
     def _add(self, **values: float) -> None:
         for totals in (self.state.today, self.state.this_week):
@@ -135,6 +147,9 @@ class TourTracker:
     def _add_time(self, seconds: float) -> None:
         if self.state.mode == MODE_TOUR:
             self._add(seconds=seconds)
+            if self.state.current is not None:
+                self.state.current.today_seconds += seconds
+                self.state.current.week_seconds += seconds
         elif self.state.mode == MODE_COMMUTE:
             self._add(commute_seconds=seconds)
 
@@ -142,9 +157,32 @@ class TourTracker:
         if self.state.mode == MODE_TOUR:
             if self.state.current is not None:
                 self.state.current.distance_m += meters
+                self.state.current.today_distance_m += meters
+                self.state.current.week_distance_m += meters
             self._add(distance_m=meters)
         elif self.state.mode == MODE_COMMUTE:
             self._add(commute_distance_m=meters)
+
+    def _reclassify_tour_as_commute(self, trip: Trip) -> None:
+        """Move only this period's portion; earlier totals have already rolled over."""
+        today = self.state.today
+        this_week = self.state.this_week
+        today.distance_m = max(0.0, today.distance_m - trip.today_distance_m)
+        today.seconds = max(0.0, today.seconds - trip.today_seconds)
+        today.commute_distance_m += trip.today_distance_m
+        today.commute_seconds += trip.today_seconds
+        this_week.distance_m = max(0.0, this_week.distance_m - trip.week_distance_m)
+        this_week.seconds = max(0.0, this_week.seconds - trip.week_seconds)
+        this_week.commute_distance_m += trip.week_distance_m
+        this_week.commute_seconds += trip.week_seconds
+
+        started = datetime.fromisoformat(trip.start)
+        started_iso = started.isocalendar()
+        started_week = f"{started_iso.year}-W{started_iso.week:02d}"
+        if started.date().isoformat() == self.state.day:
+            today.trips = max(0, today.trips - 1)
+        if started_week == self.state.week:
+            this_week.trips = max(0, this_week.trips - 1)
 
     def update(
         self, now: datetime, place: str, lat: float | None, lon: float | None
@@ -163,16 +201,9 @@ class TourTracker:
                     s.current.end = now.isoformat()
                     if self.has_work and place == HOME and s.current.stops == 0:
                         # Parti du travail, rentré à la maison sans livraison :
-                        # c'était le trajet du retour, pas une tournée.
-                        trip = s.current
-                        seconds = trip.duration_s(now)
-                        self._add(
-                            trips=-1,
-                            distance_m=-trip.distance_m,
-                            seconds=-seconds,
-                            commute_distance_m=trip.distance_m,
-                            commute_seconds=seconds,
-                        )
+                        # c'était le trajet du retour, pas une tournée. Ne déplacer
+                        # que la partie encore présente dans les compteurs actuels.
+                        self._reclassify_tour_as_commute(s.current)
                     else:
                         s.last = s.current
                     s.current = None
