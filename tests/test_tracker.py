@@ -100,3 +100,46 @@ def test_commute_counted_apart_from_tour():
     assert t.state.today.trips == 1
     assert abs(t.state.today.distance_m - tour_km) < 0.01
     assert t.state.today.commute_distance_m > commute_before + 2500
+
+
+
+def _overnight_work_commute(start: datetime) -> TourTracker:
+    t = TourTracker(has_work=True)
+    t.roll_periods(start)
+    t.update(start, "work", *WORK)
+    t.update(start + timedelta(minutes=1), "away", *_move(*WORK, 200))
+    t.update(start + timedelta(minutes=4), "away", *_move(*WORK, 2000))
+
+    after_midnight = start + timedelta(minutes=6)
+    t.roll_periods(after_midnight)
+    t.update(after_midnight, "away", *_move(*WORK, 2600))
+    t.update(after_midnight + timedelta(minutes=6), "home", *HOME)
+    return t
+
+
+def test_overnight_commute_reclassifies_only_current_day_and_week():
+    start = datetime(2026, 12, 10, 23, 55, tzinfo=UTC)
+    t = _overnight_work_commute(start)
+
+    assert t.state.today.trips == 0
+    assert t.state.today.distance_m == 0
+    assert t.state.today.seconds == 0
+    assert t.state.today.commute_distance_m > 0
+    assert t.state.this_week.trips == 0
+    assert t.state.this_week.distance_m == 0
+    assert t.state.this_week.seconds == 0
+    assert t.state.this_week.commute_distance_m > t.state.today.commute_distance_m
+
+
+def test_overnight_commute_reclassification_after_week_rollover():
+    start = datetime(2026, 12, 13, 23, 55, tzinfo=UTC)
+    t = _overnight_work_commute(start)
+
+    assert t.state.today.trips == 0
+    assert t.state.today.distance_m == 0
+    assert t.state.today.seconds == 0
+    assert t.state.today.commute_distance_m > 0
+    assert t.state.this_week.trips == 0
+    assert t.state.this_week.distance_m == 0
+    assert t.state.this_week.seconds == 0
+    assert t.state.this_week.commute_distance_m > 0
