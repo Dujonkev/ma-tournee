@@ -20,6 +20,10 @@ DEFAULT_MAX_ACCURACY = 100  # m : positions moins précises ignorées
 STOP_RADIUS_M = 60  # rester dans ce rayon = à l'arrêt
 MIN_MOVE_M = 15  # bruit GPS ignoré en dessous
 MAX_SPEED_KMH = 120  # saut de position aberrant ignoré au-dessus
+WAY_HOME_FACTOR = 1.5  # retour = au plus 1,5× la ligne droite travail → maison…
+WAY_HOME_MARGIN_M = 1000  # … plus 1 km de détour
+KEEP_FIX_MINUTES = 15  # dernière bonne position réutilisée si plus récente
+ACCURACY_FACTOR = 3  # position imprécise gardée si le déplacement vaut 3× l'imprécision
 
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"
 STORAGE_VERSION = 1

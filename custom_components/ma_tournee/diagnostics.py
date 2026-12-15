@@ -15,6 +15,8 @@ TO_REDACT = {
     "last_lon",
     "anchor_lat",
     "anchor_lon",
+    "start_lat",
+    "start_lon",
     "latitude",
     "longitude",
 }

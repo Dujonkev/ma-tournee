@@ -35,7 +35,7 @@ def test_full_tour():
     t.update(T0 + timedelta(minutes=20), "home", *HOME)
     assert not t.active
     assert t.state.last is not None
-    assert 4.0 < t.state.last.distance_m / 1000 < 4.4  # aller + retour
+    assert 4.3 < t.state.last.distance_m / 1000 < 4.5  # aller + retour complets : 4,4 km
     assert t.state.today.trips == 1
     assert t.state.today.stops == 1
     assert 18 * 60 <= t.state.today.seconds <= 20 * 60
@@ -88,7 +88,7 @@ def test_commute_counted_apart_from_tour():
     t.update(T0 + timedelta(minutes=30), "work", *WORK)
     assert not t.active
     assert t.state.today.trips == 1
-    assert 1.9 < t.state.today.distance_m / 1000 < 2.3  # aller-retour
+    assert 2.3 < t.state.today.distance_m / 1000 < 2.5  # aller-retour complet : 2,4 km
     assert t.state.last is not None
     # Cosmo → maison : trajet
     commute_before = t.state.today.commute_distance_m
@@ -107,12 +107,13 @@ def _overnight_work_commute(start: datetime) -> TourTracker:
     t = TourTracker(has_work=True)
     t.roll_periods(start)
     t.update(start, "work", *WORK)
-    t.update(start + timedelta(minutes=1), "away", *_move(*WORK, 200))
-    t.update(start + timedelta(minutes=4), "away", *_move(*WORK, 2000))
+    # Retour direct vers la maison (au sud du travail)
+    t.update(start + timedelta(minutes=1), "away", *_move(*WORK, -200))
+    t.update(start + timedelta(minutes=4), "away", *_move(*WORK, -2000))
 
     after_midnight = start + timedelta(minutes=6)
     t.roll_periods(after_midnight)
-    t.update(after_midnight, "away", *_move(*WORK, 2600))
+    t.update(after_midnight, "away", *_move(*WORK, -2600))
     t.update(after_midnight + timedelta(minutes=6), "home", *HOME)
     return t
 
@@ -143,3 +144,91 @@ def test_overnight_commute_reclassification_after_week_rollover():
     assert t.state.this_week.distance_m == 0
     assert t.state.this_week.seconds == 0
     assert t.state.this_week.commute_distance_m > 0
+
+
+# --- Traceurs qui remontent peu de positions (ex. Google Localiser) -----------
+
+
+def _sparse_ride(t, start, minutes, step_m, every_min=6, place="away", accuracy=10):
+    """Avance vers le nord, une position toutes les ``every_min`` minutes, avec le tic de chaque minute."""
+    lat, lon = start
+    for m in range(1, minutes + 1):
+        now = T0 + timedelta(minutes=m)
+        if m % every_min == 0:
+            lat, lon = _move(lat, lon, step_m)
+            t.update(now, place, lat, lon, accuracy, 100)
+        else:
+            t.tick(now)
+    return lat, lon
+
+
+def test_minute_tick_does_not_drop_distance_of_sparse_positions():
+    """Le tic d'une minute ne doit pas fausser la vitesse entre deux positions espacées."""
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    # 3 km toutes les 6 minutes = 30 km/h, pendant 36 minutes : 18 km (avant : ~0 km)
+    _sparse_ride(t, HOME, 36, 3000)
+    assert 17.5 < t.state.today.distance_m / 1000 < 18.5
+
+
+def test_imprecise_position_kept_when_the_move_is_much_larger():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    t.update(T0 + timedelta(minutes=1), "away", *_move(*HOME, 100), 10, 100)
+    # 150 m d'imprécision mais 2 km parcourus : la position compte
+    t.update(T0 + timedelta(minutes=5), "away", *_move(*HOME, 2100), 150, 100)
+    assert 2.0 < t.state.today.distance_m / 1000 < 2.2  # 0,1 km + 2 km
+    # 150 m d'imprécision pour 200 m de déplacement : ignorée
+    t.update(T0 + timedelta(minutes=6), "away", *_move(*HOME, 2300), 150, 100)
+    assert t.state.today.distance_m / 1000 < 2.2
+
+
+def test_imprecise_arrival_keeps_last_good_position():
+    """Une arrivée imprécise au travail ne doit pas effacer le point de départ de la tournée suivante."""
+    work = _move(*HOME, 4000)
+    t = TourTracker(stop_minutes=3, has_work=True)
+    t.roll_periods(T0)
+    t.update(T0, "work", *work, 5, 100)
+    t.update(T0 + timedelta(minutes=5), "work", *_move(*work, 20), 160, 100)  # imprécise
+    t.update(T0 + timedelta(minutes=8), "away", *_move(*work, 300), 160, 100)  # départ imprécis
+    t.update(T0 + timedelta(minutes=12), "away", *_move(*work, 1500), 5, 100)
+    assert t.active
+    assert 1.4 < t.state.today.distance_m / 1000 < 1.6
+
+
+def test_return_home_with_long_detour_is_a_tour():
+    """Parti du travail, rentré à la maison sans arrêt détecté mais avec un gros détour : c'est une tournée."""
+    work = _move(*HOME, 4000)
+    t = TourTracker(stop_minutes=3, has_work=True)
+    t.roll_periods(T0)
+    t.update(T0, "work", *work)
+    t.update(T0 + timedelta(minutes=1), "away", *_move(*work, 500))
+    t.update(T0 + timedelta(minutes=8), "away", *_move(*work, 4000))  # livraisons au nord
+    t.update(T0 + timedelta(minutes=16), "away", *_move(*work, 500))
+    t.update(T0 + timedelta(minutes=25), "home", *HOME)
+    assert t.state.last is not None
+    assert t.state.today.trips == 1
+    assert t.state.today.commute_distance_m == 0
+
+
+def test_direct_return_home_is_a_commute():
+    work = _move(*HOME, 4000)
+    t = TourTracker(stop_minutes=3, has_work=True)
+    t.roll_periods(T0)
+    t.update(T0, "work", *work)
+    t.update(T0 + timedelta(minutes=1), "away", *_move(*work, -500))
+    t.update(T0 + timedelta(minutes=6), "away", *_move(*work, -2500))
+    t.update(T0 + timedelta(minutes=10), "home", *HOME)
+    assert t.state.today.trips == 0
+    assert t.state.today.distance_m == 0
+    assert 3.9 < t.state.today.commute_distance_m / 1000 < 4.1  # premier tronçon compris
+
+
+def test_old_saved_state_without_new_fields_loads():
+    old = {"day": "2026-12-10", "week": "2026-W50", "last_lat": 43.5, "last_lon": 6.9,
+           "last_time": T0.isoformat(), "current": {"start": T0.isoformat()}, "mode": "tournee"}
+    state = TourState.from_dict(old)
+    assert state.last_fix_time is None
+    assert state.current.start_lat is None

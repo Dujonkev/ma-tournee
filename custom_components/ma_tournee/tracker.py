@@ -7,7 +7,15 @@ from datetime import datetime, timedelta
 import math
 from typing import Any
 
-from .const import MAX_SPEED_KMH, MIN_MOVE_M, STOP_RADIUS_M
+from .const import (
+    ACCURACY_FACTOR,
+    KEEP_FIX_MINUTES,
+    MAX_SPEED_KMH,
+    MIN_MOVE_M,
+    STOP_RADIUS_M,
+    WAY_HOME_FACTOR,
+    WAY_HOME_MARGIN_M,
+)
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -40,6 +48,9 @@ class Trip:
     end: str | None = None
     distance_m: float = 0.0
     stops: int = 0
+    # Point de départ, pour reconnaître un simple trajet de retour.
+    start_lat: float | None = None
+    start_lon: float | None = None
     # Parts of this active trip recorded in the current day/week. These reset
     # with the totals so a later reclassification never subtracts prior periods.
     today_distance_m: float = 0.0
@@ -70,6 +81,10 @@ class TourState:
     last_lat: float | None = None
     last_lon: float | None = None
     last_time: str | None = None
+    # Heure de la dernière position retenue (last_lat/last_lon). Distincte de
+    # last_time, que le tic de chaque minute avance pour compter la durée :
+    # la vitesse entre deux positions doit se calculer sur le vrai écart.
+    last_fix_time: str | None = None
     anchor_lat: float | None = None
     anchor_lon: float | None = None
     anchor_time: str | None = None
@@ -185,13 +200,41 @@ class TourTracker:
             this_week.trips = max(0, this_week.trips - 1)
 
     def update(
-        self, now: datetime, place: str, lat: float | None, lon: float | None
+        self,
+        now: datetime,
+        place: str,
+        lat: float | None,
+        lon: float | None,
+        accuracy: float | None = None,
+        max_accuracy: float | None = None,
     ) -> bool:
         """Nouvelle position. ``place`` : "home", "work" ou "away".
+
+        Une position moins précise que ``max_accuracy`` est ignorée pour les km,
+        sauf si le déplacement depuis la dernière position est au moins
+        ``ACCURACY_FACTOR`` fois plus grand que l'imprécision : l'erreur relative
+        reste alors faible (traceurs peu précis qui remontent peu de positions).
 
         Renvoie True si quelque chose a changé.
         """
         s = self.state
+        if (
+            lat is not None
+            and lon is not None
+            and accuracy is not None
+            and max_accuracy is not None
+            and accuracy > max_accuracy
+        ):
+            far_enough = (
+                s.last_lat is not None
+                and s.last_lon is not None
+                and haversine_m(s.last_lat, s.last_lon, lat, lon) >= ACCURACY_FACTOR * accuracy
+            )
+            if not far_enough:
+                lat = lon = None
+            imprecise = True
+        else:
+            imprecise = False
         if place in (HOME, WORK):
             changed = s.mode is not None or s.last_place != place
             if s.mode is not None:
@@ -199,7 +242,7 @@ class TourTracker:
                 self._add_time(self._elapsed_since_last(now))
                 if s.mode == MODE_TOUR and s.current is not None:
                     s.current.end = now.isoformat()
-                    if self.has_work and place == HOME and s.current.stops == 0:
+                    if self.has_work and place == HOME and self._looks_like_way_home(s.current, lat, lon):
                         # Parti du travail, rentré à la maison sans livraison :
                         # c'était le trajet du retour, pas une tournée. Ne déplacer
                         # que la partie encore présente dans les compteurs actuels.
@@ -214,11 +257,22 @@ class TourTracker:
 
         if s.mode is None:
             from_work = s.last_place == WORK
+            # Dernière position connue à la maison / au travail : le premier
+            # tronçon jusqu'ici fait partie du trajet (traceurs peu fréquents).
+            origin = (
+                (s.last_lat, s.last_lon, s.last_fix_time) if self._recent_fix(now) else None
+            )
             s.mode = MODE_TOUR if (from_work or not self.has_work) else MODE_COMMUTE
             if s.mode == MODE_TOUR:
-                s.current = Trip(start=now.isoformat())
+                start_lat, start_lon = (origin[0], origin[1]) if origin else (lat, lon)
+                s.current = Trip(start=now.isoformat(), start_lat=start_lat, start_lon=start_lon)
                 self._add(trips=1)
             self._reset_position(lat, lon, now)
+            if origin is not None and lat is not None and lon is not None:
+                step = haversine_m(origin[0], origin[1], lat, lon)
+                dt = (now - datetime.fromisoformat(origin[2])).total_seconds()
+                if step >= MIN_MOVE_M and dt > 0 and step / dt * 3.6 <= MAX_SPEED_KMH:
+                    self._add_distance(step)
             changed = True
         else:
             self._add_time(self._elapsed_since_last(now))
@@ -228,17 +282,22 @@ class TourTracker:
             s.last_time = now.isoformat()
             return changed
 
-        if s.last_lat is not None and s.last_lon is not None and s.last_time:
+        fix_time = s.last_fix_time or s.last_time
+        if s.last_lat is not None and s.last_lon is not None and fix_time:
             step = haversine_m(s.last_lat, s.last_lon, lat, lon)
-            dt = (now - datetime.fromisoformat(s.last_time)).total_seconds()
+            dt = (now - datetime.fromisoformat(fix_time)).total_seconds()
             speed = step / dt * 3.6 if dt > 0 else 0
-            if step >= MIN_MOVE_M:
+            if step >= MIN_MOVE_M and imprecise and speed > MAX_SPEED_KMH:
+                pass  # position imprécise et invraisemblable : ignorée entièrement
+            elif step >= MIN_MOVE_M:
                 # Un saut aberrant (> 120 km/h) déplace le point sans compter de km.
                 if speed <= MAX_SPEED_KMH:
                     self._add_distance(step)
                 s.last_lat, s.last_lon = lat, lon
+                s.last_fix_time = now.isoformat()
         else:
             s.last_lat, s.last_lon = lat, lon
+            s.last_fix_time = now.isoformat()
         s.last_time = now.isoformat()
 
         # Arrêts (livraisons) : seulement en tournée.
@@ -256,13 +315,30 @@ class TourTracker:
             self._add(stops=1)
         return changed
 
+    @staticmethod
+    def _looks_like_way_home(trip: Trip, lat: float | None, lon: float | None) -> bool:
+        """Parti du travail et rentré à la maison : simple retour ou vraie tournée ?
+
+        Un retour n'a pas d'arrêt et ne fait pas beaucoup plus de chemin que la
+        ligne droite travail → maison. Avec un traceur qui remonte peu de
+        positions, les arrêts de livraison passent souvent inaperçus : la
+        distance parcourue départage alors les deux cas.
+        """
+        if trip.stops > 0:
+            return False
+        if None in (trip.start_lat, trip.start_lon, lat, lon):
+            return True  # pas de position : on garde l'ancienne règle
+        direct = haversine_m(trip.start_lat, trip.start_lon, lat, lon)
+        return trip.distance_m <= WAY_HOME_FACTOR * direct + WAY_HOME_MARGIN_M
+
     def _add_last_leg(self, now: datetime, lat: float | None, lon: float | None) -> None:
         """Dernier bout de chemin jusqu'à l'arrivée (maison / travail)."""
         s = self.state
-        if None in (lat, lon, s.last_lat, s.last_lon) or not s.last_time:
+        fix_time = s.last_fix_time or s.last_time
+        if None in (lat, lon, s.last_lat, s.last_lon) or not fix_time:
             return
         step = haversine_m(s.last_lat, s.last_lon, lat, lon)
-        dt = (now - datetime.fromisoformat(s.last_time)).total_seconds()
+        dt = (now - datetime.fromisoformat(fix_time)).total_seconds()
         if step >= MIN_MOVE_M and dt > 0 and step / dt * 3.6 <= MAX_SPEED_KMH:
             self._add_distance(step)
 
@@ -274,6 +350,13 @@ class TourTracker:
         self.state.last_time = now.isoformat()
         return True
 
+    def _recent_fix(self, now: datetime) -> bool:
+        s = self.state
+        if s.last_lat is None or s.last_lon is None or not s.last_fix_time:
+            return False
+        age = now - datetime.fromisoformat(s.last_fix_time)
+        return age <= timedelta(minutes=KEEP_FIX_MINUTES)
+
     def _elapsed_since_last(self, now: datetime) -> float:
         last = self.state.last_time
         if not last:
@@ -282,6 +365,14 @@ class TourTracker:
 
     def _reset_position(self, lat: float | None, lon: float | None, now: datetime) -> None:
         s = self.state
+        if (lat is None or lon is None) and self._recent_fix(now):
+            # Position inutilisable (imprécise) : on garde la dernière bonne, si
+            # elle est récente, comme point de départ de la suite.
+            lat, lon = s.last_lat, s.last_lon
+            fix_time = s.last_fix_time
+        else:
+            fix_time = now.isoformat() if lat is not None and lon is not None else None
         s.last_lat, s.last_lon, s.last_time = lat, lon, now.isoformat()
+        s.last_fix_time = fix_time
         s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
         s.stop_counted = False

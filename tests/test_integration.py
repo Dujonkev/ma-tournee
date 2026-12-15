@@ -53,10 +53,11 @@ async def test_tour_in_home_assistant(hass, freezer):
     await hass.async_block_till_done()
     assert hass.states.get(on_tour).state == "off"
     last = hass.states.get(_eid(hass, "sensor", "derniere_tournee_distance", entry))
-    assert 2.9 < float(last.state) < 3.1
+    # 3 km à l'aller + 3,3 km de retour ; la position imprécise à 9 km est ignorée.
+    assert 6.2 < float(last.state) < 6.4
     assert hass.states.get(_eid(hass, "sensor", "tournees_aujourdhui", entry)).state == "1"
     energy = float(hass.states.get(_eid(hass, "sensor", "energie_aujourdhui", entry)).state)
-    assert 0.1 < energy < 0.13  # 3 km × 40 Wh/km
+    assert 0.24 < energy < 0.26  # 6,3 km × 40 Wh/km
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

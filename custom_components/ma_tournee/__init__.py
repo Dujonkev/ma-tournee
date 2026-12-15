@@ -120,9 +120,8 @@ class TourManager:
         lon = state.attributes.get(ATTR_LONGITUDE)
         place = self._place(state, lat, lon)
         accuracy = state.attributes.get(ATTR_GPS_ACCURACY)
-        if accuracy is not None and accuracy > self._opt(CONF_MAX_ACCURACY, DEFAULT_MAX_ACCURACY):
-            lat = lon = None  # position trop imprécise pour compter des km
-        if self.tracker.update(now, place, lat, lon):
+        max_accuracy = float(self._opt(CONF_MAX_ACCURACY, DEFAULT_MAX_ACCURACY))
+        if self.tracker.update(now, place, lat, lon, accuracy, max_accuracy):
             self._save()
         self._notify()
 
