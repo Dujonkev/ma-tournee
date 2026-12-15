@@ -24,6 +24,13 @@ WAY_HOME_FACTOR = 1.5  # retour = au plus 1,5× la ligne droite travail → mais
 WAY_HOME_MARGIN_M = 1000  # … plus 1 km de détour
 KEEP_FIX_MINUTES = 15  # dernière bonne position réutilisée si plus récente
 ACCURACY_FACTOR = 3  # position imprécise gardée si le déplacement vaut 3× l'imprécision
+MAX_HISTORY = 500  # tournées terminées conservées (avec leurs arrêts)
+MAX_NOTE_LENGTH = 500  # longueur maximale d'une note d'arrêt
+
+SERVICE_START = "start_tour"
+SERVICE_END = "end_tour"
+SERVICE_ADD_STOP = "add_stop"
+SERVICE_GET_TOURS = "get_tours"
 
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"
 STORAGE_VERSION = 1

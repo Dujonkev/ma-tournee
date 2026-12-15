@@ -91,5 +91,98 @@
         "name": "Commute distance this week"
       }
     }
+  },
+  "services": {
+    "start_tour": {
+      "name": "Start a tour",
+      "description": "Starts a tour now. A tour started this way only ends with “End the tour”.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Starting point (default: the tracker's position)."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Starting point (default: the tracker's position)."
+        }
+      }
+    },
+    "end_tour": {
+      "name": "End the tour",
+      "description": "Ends the current tour and adds it to the history.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        }
+      }
+    },
+    "add_stop": {
+      "name": "Add a stop",
+      "description": "Records a stop (a delivery) with its position and your notes. Starts a tour if none is running.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Position of the stop (default: the tracker's position)."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Position of the stop (default: the tracker's position)."
+        },
+        "gps_accuracy": {
+          "name": "GPS accuracy",
+          "description": "Accuracy of the position, in metres."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Customer, order number…"
+        },
+        "note": {
+          "name": "Note",
+          "description": "Floor, door code, anything useful."
+        },
+        "tip": {
+          "name": "Tip",
+          "description": "Tip received, in euros."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "Free label: delivery, pick-up, break…"
+        }
+      }
+    },
+    "get_tours": {
+      "name": "Get tours",
+      "description": "Returns the current tour, today's and this week's totals, and the history of tours with their stops.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "limit": {
+          "name": "Number of tours",
+          "description": "How many past tours to return, most recent first."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Ma tournée is not set up or not loaded."
+    },
+    "entry_not_found": {
+      "message": "No loaded Ma tournée entry has this ID."
+    },
+    "several_entries": {
+      "message": "Several Ma tournée entries exist: give config_entry_id."
+    }
   }
 }

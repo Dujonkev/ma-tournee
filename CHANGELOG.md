@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 1.3.0 — appli Android, tournées à la main et historique
+
+- **Appli Android Ma tournée** (`android/`) : démarrer / terminer une tournée, ajouter un arrêt
+  avec la position du téléphone et tes infos (type, nom, note, pourboire), tournée en cours,
+  totaux, historique détaillé avec carte, export CSV. APK joint aux releases.
+- Nouvelles **actions** : `start_tour`, `end_tour`, `add_stop` et `get_tours` (réponse).
+- Une tournée démarrée à la main ne se termine qu'à la main ; après une fin manuelle loin de la
+  maison et du travail, le GPS ne relance pas de tournée avant d'y être repassé.
+- Un arrêt saisi n'est pas recompté par la détection GPS au même endroit.
+- **Historique** des 500 dernières tournées avec leurs arrêts, conservé aux redémarrages.
+- Diagnostics : noms et notes des arrêts masqués, historique seulement compté.
+
 ## 1.2.0 — distances justes avec les traceurs peu fréquents
 
 - **Correction majeure** : le tic de chaque minute, qui fait avancer la durée, servait aussi

@@ -26,6 +26,7 @@ Pas d'appli à lancer, pas de bouton à toucher : Ma tournée lit les positions 
 - [Comment une tournée est détectée](#-comment-une-tournée-est-détectée)
 - [Entités](#-entités)
 - [Réglages](#️-réglages)
+- [Appli Android et actions](#-appli-android-et-actions)
 - [Carte prête à l'emploi](#-carte-prête-à-lemploi)
 - [Exemples d'automatisations](#-exemples-dautomatisations)
 - [Précision et limites](#-précision-et-limites)
@@ -95,6 +96,37 @@ Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette se
 | Arrêt compté après | 3 min | Immobile dans un rayon de 60 m = un arrêt |
 | Consommation du scooter | 40 Wh/km | Pour estimer l'énergie à recharger |
 | Précision GPS minimale | 100 m | Les positions moins précises sont ignorées pour les km (voir ci-dessous) |
+
+## 📱 Appli Android et actions
+
+L'appli **Ma tournée** pour Android pilote l'intégration depuis le téléphone :
+
+- **Démarrer** et **terminer** une tournée d'un bouton (une tournée démarrée à la main ne se termine qu'à la main, même en repassant au travail) ;
+- **Ajouter un arrêt** avec la **position du téléphone** et tes infos : type (livraison, retrait, pause…), nom ou n° de commande, note (étage, code…), pourboire ;
+- voir la tournée en cours (chrono, km, arrêts, pourboires) et les totaux du jour et de la semaine ;
+- **historique** de toutes les tournées, jour par jour, avec le détail de chaque arrêt et son emplacement sur la carte ;
+- **export CSV** de toutes les données (tournées et arrêts).
+
+Installation : télécharge `MaTournee-<version>.apk` depuis les [releases](https://github.com/Dujonkev/ma-tournee/releases), ouvre-le sur le téléphone, puis saisis l'adresse de Home Assistant et un **jeton d'accès longue durée** (profil → Sécurité). Détails et compilation : [`android/README.md`](android/README.md).
+
+Les mêmes fonctions existent en **actions** Home Assistant, pour un script, un bouton ou une automatisation :
+
+| Action | Rôle |
+|---|---|
+| `ma_tournee.start_tour` | Démarre une tournée (position facultative) |
+| `ma_tournee.end_tour` | Termine la tournée en cours et la range dans l'historique |
+| `ma_tournee.add_stop` | Ajoute un arrêt : `latitude`, `longitude`, `gps_accuracy`, `name`, `note`, `tip`, `kind` (tous facultatifs ; sans position, celle du traceur). Démarre une tournée s'il n'y en a pas |
+| `ma_tournee.get_tours` | Renvoie la tournée en cours, les totaux du jour et de la semaine et l'historique (`limit`, 50 par défaut, 500 au plus) |
+
+```yaml
+# Bouton « livraison faite » sur un tableau de bord
+action: ma_tournee.add_stop
+data:
+  kind: Livraison
+  note: "Déposé à l'accueil"
+```
+
+L'historique garde les **500 dernières tournées** avec leurs arrêts. Les diagnostics masquent positions, noms et notes.
 
 ## 🎨 Carte prête à l'emploi
 

@@ -10,6 +10,7 @@ from typing import Any
 from .const import (
     ACCURACY_FACTOR,
     KEEP_FIX_MINUTES,
+    MAX_HISTORY,
     MAX_SPEED_KMH,
     MIN_MOVE_M,
     STOP_RADIUS_M,
@@ -57,6 +58,10 @@ class Trip:
     today_seconds: float = 0.0
     week_distance_m: float = 0.0
     week_seconds: float = 0.0
+    # Tournée démarrée à la main (appli, action) plutôt que par le GPS.
+    manual: bool = False
+    # Arrêts saisis à la main : heure, position et infos (note, pourboire…).
+    deliveries: list[dict[str, Any]] = field(default_factory=list)
 
     def duration_s(self, now: datetime) -> float:
         start = datetime.fromisoformat(self.start)
@@ -89,13 +94,27 @@ class TourState:
     anchor_lon: float | None = None
     anchor_time: str | None = None
     stop_counted: bool = False
+    # Tournée en cours lancée à la main : seule une fin manuelle la termine.
+    manual_tour: bool = False
+    # Fin manuelle loin de la maison / du travail : pas de redémarrage
+    # automatique avant d'y être repassé.
+    hold_auto: bool = False
+    # Tournées terminées, la plus ancienne d'abord (bornées à MAX_HISTORY).
+    history: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TourState:
-        state = cls(**{k: v for k, v in data.items() if k not in ("today", "this_week", "current", "last")})
+        known = {f for f in cls.__dataclass_fields__}
+        state = cls(
+            **{
+                k: v
+                for k, v in data.items()
+                if k in known and k not in ("today", "this_week", "current", "last")
+            }
+        )
         state.today = Totals(**data.get("today", {}))
         state.this_week = Totals(**data.get("this_week", {}))
         state.current = Trip(**data["current"]) if data.get("current") else None
@@ -235,6 +254,21 @@ class TourTracker:
             imprecise = True
         else:
             imprecise = False
+        if s.manual_tour and place in (HOME, WORK):
+            # Tournée lancée à la main : passer au travail ou à la maison ne la
+            # termine pas, seule la fin manuelle le fait. Les km continuent.
+            place = AWAY
+        if s.hold_auto:
+            if place in (HOME, WORK):
+                s.hold_auto = False
+            elif s.mode is None:
+                # Après une fin manuelle : on suit la position sans rouvrir de tournée.
+                s.last_place = AWAY
+                if lat is not None and lon is not None:
+                    s.last_lat, s.last_lon = lat, lon
+                    s.last_fix_time = now.isoformat()
+                s.last_time = now.isoformat()
+                return False
         if place in (HOME, WORK):
             changed = s.mode is not None or s.last_place != place
             if s.mode is not None:
@@ -242,13 +276,17 @@ class TourTracker:
                 self._add_time(self._elapsed_since_last(now))
                 if s.mode == MODE_TOUR and s.current is not None:
                     s.current.end = now.isoformat()
-                    if self.has_work and place == HOME and self._looks_like_way_home(s.current, lat, lon):
+                    if (
+                        self.has_work
+                        and place == HOME
+                        and self._looks_like_way_home(s.current, lat, lon)
+                    ):
                         # Parti du travail, rentré à la maison sans livraison :
                         # c'était le trajet du retour, pas une tournée. Ne déplacer
                         # que la partie encore présente dans les compteurs actuels.
                         self._reclassify_tour_as_commute(s.current)
                     else:
-                        s.last = s.current
+                        self._archive(s.current)
                     s.current = None
                 s.mode = None
             s.last_place = place
@@ -259,9 +297,7 @@ class TourTracker:
             from_work = s.last_place == WORK
             # Dernière position connue à la maison / au travail : le premier
             # tronçon jusqu'ici fait partie du trajet (traceurs peu fréquents).
-            origin = (
-                (s.last_lat, s.last_lon, s.last_fix_time) if self._recent_fix(now) else None
-            )
+            origin = (s.last_lat, s.last_lon, s.last_fix_time) if self._recent_fix(now) else None
             s.mode = MODE_TOUR if (from_work or not self.has_work) else MODE_COMMUTE
             if s.mode == MODE_TOUR:
                 start_lat, start_lon = (origin[0], origin[1]) if origin else (lat, lon)
@@ -303,17 +339,116 @@ class TourTracker:
         # Arrêts (livraisons) : seulement en tournée.
         if s.mode != MODE_TOUR:
             return changed
-        if s.anchor_lat is None or haversine_m(s.anchor_lat, s.anchor_lon, lat, lon) > STOP_RADIUS_M:
+        if (
+            s.anchor_lat is None
+            or haversine_m(s.anchor_lat, s.anchor_lon, lat, lon) > STOP_RADIUS_M
+        ):
             s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
             s.stop_counted = False
-        elif not s.stop_counted and s.anchor_time and (
-            now - datetime.fromisoformat(s.anchor_time)
-        ) >= timedelta(minutes=self.stop_minutes):
+        elif (
+            not s.stop_counted
+            and s.anchor_time
+            and (now - datetime.fromisoformat(s.anchor_time))
+            >= timedelta(minutes=self.stop_minutes)
+        ):
             s.stop_counted = True
             if s.current is not None:
                 s.current.stops += 1
             self._add(stops=1)
         return changed
+
+    # ------------------------------------------------------------ commandes
+
+    def _archive(self, trip: Trip) -> None:
+        """Range une tournée terminée : dernière tournée + historique."""
+        self.state.last = trip
+        self.state.history.append(asdict(trip))
+        if len(self.state.history) > MAX_HISTORY:
+            del self.state.history[: len(self.state.history) - MAX_HISTORY]
+
+    def start_manual(
+        self, now: datetime, lat: float | None = None, lon: float | None = None
+    ) -> bool:
+        """Démarre une tournée à la main. Renvoie False si une tournée est déjà en cours."""
+        s = self.state
+        if s.mode == MODE_TOUR and s.current is not None:
+            if not s.manual_tour:
+                # Tournée détectée par le GPS : elle devient manuelle (fin manuelle).
+                s.manual_tour = True
+                s.current.manual = True
+                return True
+            return False
+        if s.mode is not None:
+            # Un trajet maison → travail était en cours : on le clôt (durée comptée).
+            self._add_time(self._elapsed_since_last(now))
+        if lat is None or lon is None:
+            if self._recent_fix(now):
+                lat, lon = s.last_lat, s.last_lon
+        s.mode = MODE_TOUR
+        s.manual_tour = True
+        s.current = Trip(start=now.isoformat(), start_lat=lat, start_lon=lon, manual=True)
+        self._add(trips=1)
+        self._reset_position(lat, lon, now)
+        return True
+
+    def end_manual(self, now: datetime, place: str | None = None) -> Trip | None:
+        """Termine la tournée en cours. Renvoie la tournée terminée, ou None.
+
+        ``place`` : où est le traceur maintenant ("home", "work", "away" ou None).
+        Hors de la maison et du travail, le GPS ne relance pas de tournée avant
+        d'y être repassé.
+        """
+        s = self.state
+        if s.mode != MODE_TOUR or s.current is None:
+            return None
+        self._add_time(self._elapsed_since_last(now))
+        trip = s.current
+        trip.end = now.isoformat()
+        self._archive(trip)
+        s.current = None
+        s.mode = None
+        s.manual_tour = False
+        s.hold_auto = place not in (HOME, WORK)
+        if place in (HOME, WORK):
+            s.last_place = place
+        s.last_time = now.isoformat()
+        s.stop_counted = False
+        return trip
+
+    def add_delivery(
+        self,
+        now: datetime,
+        lat: float | None,
+        lon: float | None,
+        *,
+        accuracy: float | None = None,
+        name: str | None = None,
+        note: str | None = None,
+        tip: float | None = None,
+        kind: str | None = None,
+    ) -> dict[str, Any]:
+        """Ajoute un arrêt saisi à la main (démarre une tournée si besoin)."""
+        s = self.state
+        if s.mode != MODE_TOUR or s.current is None:
+            self.start_manual(now, lat, lon)
+        stop: dict[str, Any] = {"time": now.isoformat(), "latitude": lat, "longitude": lon}
+        for key, value in (
+            ("accuracy", accuracy),
+            ("name", name),
+            ("note", note),
+            ("tip", tip),
+            ("kind", kind),
+        ):
+            if value not in (None, ""):
+                stop[key] = value
+        s.current.deliveries.append(stop)
+        s.current.stops += 1
+        self._add(stops=1)
+        if lat is not None and lon is not None:
+            # Le GPS ne recomptera pas cet arrêt s'il reste au même endroit.
+            s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
+            s.stop_counted = True
+        return stop
 
     @staticmethod
     def _looks_like_way_home(trip: Trip, lat: float | None, lon: float | None) -> bool:

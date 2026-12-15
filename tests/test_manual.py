@@ -1,0 +1,103 @@
+"""Tournées pilotées à la main (appli, actions) et historique."""
+
+from datetime import UTC, datetime, timedelta
+
+from custom_components.ma_tournee.const import MAX_HISTORY
+from custom_components.ma_tournee.tracker import TourState, TourTracker
+
+T0 = datetime(2026, 12, 10, 18, 0, tzinfo=UTC)
+HOME = (43.5482, 6.9727)
+WORK = (43.5814, 6.9975)
+
+
+def _north(lat, lon, meters):
+    return lat + meters / 111_111, lon
+
+
+def test_manual_tour_with_stops_goes_to_history():
+    t = TourTracker(stop_minutes=3, has_work=True)
+    t.roll_periods(T0)
+    t.update(T0, "work", *WORK)
+    assert t.start_manual(T0 + timedelta(minutes=1), *WORK)
+    assert t.active and t.state.manual_tour
+    assert not t.start_manual(T0 + timedelta(minutes=2))  # déjà en cours
+
+    stop = t.add_delivery(
+        T0 + timedelta(minutes=5), *_north(*WORK, 1500), name="Cde 42", note="3e étage", tip=2.5
+    )
+    assert stop["name"] == "Cde 42" and stop["tip"] == 2.5 and "kind" not in stop
+    assert t.state.current.stops == 1
+    assert t.state.today.stops == 1
+
+    # Repasser au travail ne termine pas une tournée manuelle.
+    t.update(T0 + timedelta(minutes=10), "work", *WORK)
+    assert t.active
+
+    trip = t.end_manual(T0 + timedelta(minutes=12), "work")
+    assert trip is not None and trip.end
+    assert not t.active and not t.state.manual_tour
+    assert t.state.last is trip
+    assert len(t.state.history) == 1
+    saved = t.state.history[0]
+    assert saved["manual"] is True
+    assert saved["deliveries"][0]["note"] == "3e étage"
+    assert t.end_manual(T0 + timedelta(minutes=13)) is None  # plus rien en cours
+
+
+def test_gps_does_not_double_count_a_manual_stop():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    spot = _north(*HOME, 1000)
+    t.update(T0 + timedelta(minutes=1), "away", *spot)
+    t.add_delivery(T0 + timedelta(minutes=2), *spot)
+    for i in range(3, 9):
+        t.update(T0 + timedelta(minutes=i), "away", *spot)
+    assert t.state.current.stops == 1
+
+
+def test_add_stop_starts_a_tour_and_end_away_holds_auto_restart():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    far = _north(*HOME, 3000)
+    t.add_delivery(T0 + timedelta(minutes=1), *far)
+    assert t.active and t.state.manual_tour
+
+    t.end_manual(T0 + timedelta(minutes=2), "away")
+    assert t.state.hold_auto
+    # Le GPS continue loin de la maison : pas de nouvelle tournée.
+    t.update(T0 + timedelta(minutes=3), "away", *_north(*HOME, 2500))
+    assert not t.active
+    # Retour à la maison, puis nouveau départ : la détection reprend.
+    t.update(T0 + timedelta(minutes=10), "home", *HOME)
+    assert not t.state.hold_auto
+    t.update(T0 + timedelta(minutes=11), "away", *_north(*HOME, 300))
+    assert t.active and not t.state.manual_tour
+
+
+def test_gps_tour_becomes_manual_and_history_is_capped():
+    t = TourTracker()
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    t.update(T0 + timedelta(minutes=1), "away", *_north(*HOME, 300))
+    assert t.active and not t.state.manual_tour
+    assert t.start_manual(T0 + timedelta(minutes=2))  # reprise en main
+    assert t.state.manual_tour and t.state.current.manual
+
+    t.state.history = [{"start": "x"}] * (MAX_HISTORY + 5)
+    t.end_manual(T0 + timedelta(minutes=3), "home")
+    assert len(t.state.history) == MAX_HISTORY
+    assert t.state.history[-1]["manual"] is True
+
+
+def test_old_storage_still_loads():
+    old = TourState().to_dict()
+    for key in ("manual_tour", "hold_auto", "history"):
+        old.pop(key)
+    old["current"] = {"start": T0.isoformat(), "distance_m": 10.0, "stops": 1}
+    old["mode"] = "tournee"
+    old["unknown_future_key"] = 1
+    state = TourState.from_dict(old)
+    assert state.history == [] and not state.manual_tour
+    assert state.current.deliveries == [] and not state.current.manual
