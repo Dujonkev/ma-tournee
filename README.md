@@ -17,6 +17,9 @@
 
 Pas d'appli à lancer, pas de bouton à toucher : Ma tournée lit les positions du traceur de ton scooter et détecte seule les départs, les arrêts (≈ livraisons) et les retours. Tout reste dans ton Home Assistant.
 
+
+<p align="center"><img src="docs/apercu.png" alt="Aperçu" width="900"></p>
+
 ## Sommaire
 
 - [Démarrage rapide](#-démarrage-rapide)
