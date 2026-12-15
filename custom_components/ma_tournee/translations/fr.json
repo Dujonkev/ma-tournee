@@ -91,5 +91,98 @@
         "name": "Trajet maison ↔ travail cette semaine"
       }
     }
+  },
+  "services": {
+    "start_tour": {
+      "name": "Démarrer une tournée",
+      "description": "Démarre une tournée maintenant. Une tournée démarrée ainsi ne se termine qu'avec « Terminer la tournée ».",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Point de départ (par défaut : la position du traceur)."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Point de départ (par défaut : la position du traceur)."
+        }
+      }
+    },
+    "end_tour": {
+      "name": "Terminer la tournée",
+      "description": "Termine la tournée en cours et l'ajoute à l'historique.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        }
+      }
+    },
+    "add_stop": {
+      "name": "Ajouter un arrêt",
+      "description": "Enregistre un arrêt (une livraison) avec sa position et tes infos. Démarre une tournée s'il n'y en a pas.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Position de l'arrêt (par défaut : la position du traceur)."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Position de l'arrêt (par défaut : la position du traceur)."
+        },
+        "gps_accuracy": {
+          "name": "Précision GPS",
+          "description": "Précision de la position, en mètres."
+        },
+        "name": {
+          "name": "Nom",
+          "description": "Client, numéro de commande…"
+        },
+        "note": {
+          "name": "Note",
+          "description": "Étage, code de porte, tout ce qui est utile."
+        },
+        "tip": {
+          "name": "Pourboire",
+          "description": "Pourboire reçu, en euros."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Étiquette libre : livraison, retrait, pause…"
+        }
+      }
+    },
+    "get_tours": {
+      "name": "Obtenir les tournées",
+      "description": "Renvoie la tournée en cours, les totaux du jour et de la semaine, et l'historique des tournées avec leurs arrêts.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "limit": {
+          "name": "Nombre de tournées",
+          "description": "Combien de tournées passées renvoyer, les plus récentes d'abord."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Ma tournée n'est pas configurée ou pas chargée."
+    },
+    "entry_not_found": {
+      "message": "Aucune entrée Ma tournée chargée n'a cet identifiant."
+    },
+    "several_entries": {
+      "message": "Il y a plusieurs entrées Ma tournée : indique config_entry_id."
+    }
   }
 }

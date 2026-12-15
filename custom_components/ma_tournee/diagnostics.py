@@ -19,6 +19,9 @@ TO_REDACT = {
     "start_lon",
     "latitude",
     "longitude",
+    # Infos perso saisies pour un arrêt (client, code de porte…).
+    "name",
+    "note",
 }
 
 
@@ -42,5 +45,13 @@ async def async_get_config_entry_diagnostics(
         },
         "work_zone": manager.work_zone,
         "consumption_wh_km": manager.consumption_wh_km,
-        "state": async_redact_data(manager.tracker.state.to_dict(), TO_REDACT),
+        "state": _state(manager),
     }
+
+
+def _state(manager) -> dict[str, Any]:
+    """État sans positions ni infos perso ; l'historique est seulement compté."""
+    data = manager.tracker.state.to_dict()
+    history = data.pop("history", [])
+    data["history_count"] = len(history)
+    return async_redact_data(data, TO_REDACT)
