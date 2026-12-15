@@ -47,6 +47,15 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 
 Les sauts de position impossibles (plus de 120 km/h) ne sont pas comptés.
 
+Une position moins précise que le réglage est quand même retenue si le déplacement depuis la
+dernière position est au moins **3 fois plus grand que l'imprécision** (ex. 150 m d'imprécision
+pour 2 km parcourus) : utile pour les traceurs comme Google Localiser, qui remontent peu de
+positions et souvent avec 100 à 200 m de précision.
+
+Avec un lieu de travail, un départ du travail qui rentre à la maison n'est compté comme simple
+trajet de retour que s'il n'a aucun arrêt **et** ne fait pas beaucoup plus de chemin que la
+ligne droite travail → maison (au plus 1,5 × + 1 km). Sinon, c'est une tournée.
+
 ## 🎨 Carte prête à l'emploi
 
 Colle [`examples/carte-dashboard.yaml`](examples/carte-dashboard.yaml) dans une carte manuelle :
@@ -55,7 +64,13 @@ km, temps dehors, arrêts, énergie, graphique des 14 derniers jours et résumé
 ## Limites
 
 La distance dépend de la fréquence des positions envoyées par ton traceur : un traceur qui
-remonte sa position toutes les 5 minutes sous-estime les trajets sinueux.
+remonte sa position toutes les 5 minutes sous-estime les trajets sinueux (la distance est
+mesurée en ligne droite entre deux positions). Avec si peu de positions, les arrêts de
+livraison courts peuvent aussi passer inaperçus.
+
+## Versions
+
+Voir [CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 
