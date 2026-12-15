@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/Dujonkev/ma-tournee/releases/latest"><img src="https://img.shields.io/github/v/release/Dujonkev/ma-tournee?label=version" alt="Dernière version"></a>
-  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-dépôt%20personnalisé-41BDF5.svg" alt="HACS"></a>
+  <img src="https://img.shields.io/badge/Marketplace-ajout%20par%20lien-41BDF5.svg" alt="Marketplace : ajout par lien">
   <img src="https://img.shields.io/badge/Home%20Assistant-2024.12%2B-blue.svg" alt="Home Assistant 2024.12+">
   <a href="https://github.com/Dujonkev/ma-tournee/actions/workflows/validate.yaml"><img src="https://github.com/Dujonkev/ma-tournee/actions/workflows/validate.yaml/badge.svg" alt="Validation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Dujonkev/ma-tournee" alt="Licence MIT"></a>
@@ -33,11 +33,9 @@ Pas d'appli à lancer, pas de bouton à toucher : Ma tournée lit les positions 
 
 ## 🚀 Démarrage rapide
 
-1. **Installer** avec HACS, puis redémarrer Home Assistant :
+1. **Installer** depuis le Marketplace, puis redémarrer Home Assistant :
 
-   [![Ouvrir dans HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Dujonkev&repository=ma-tournee&category=integration)
-
-   *(Ou manuellement : HACS → ⋮ → Dépôts personnalisés → `https://github.com/Dujonkev/ma-tournee`, catégorie **Intégration**.)*
+   **Paramètres → Marketplace → Ajouter grâce à un lien** → collez `https://github.com/Dujonkev/ma-tournee` → **Ajouter**, installez **Ma tournée**.
 
 2. **Ajouter l'intégration** et choisir le traceur du scooter :
 
