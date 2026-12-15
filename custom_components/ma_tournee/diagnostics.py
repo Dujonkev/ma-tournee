@@ -1,0 +1,44 @@
+"""Diagnostics Ma tournée (positions GPS masquées)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.core import HomeAssistant
+
+from . import TourConfigEntry
+
+# Les coordonnées permettent de retrouver le domicile et le lieu de travail.
+TO_REDACT = {
+    "last_lat",
+    "last_lon",
+    "anchor_lat",
+    "anchor_lon",
+    "latitude",
+    "longitude",
+}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: TourConfigEntry
+) -> dict[str, Any]:
+    """Diagnostics de l'entrée, sans position."""
+    manager = entry.runtime_data
+    tracker_state = hass.states.get(manager.tracker_entity)
+    return {
+        "entry": {
+            "title": entry.title,
+            "data": dict(entry.data),
+            "options": dict(entry.options),
+        },
+        "tracker": {
+            "entity_id": manager.tracker_entity,
+            "available": tracker_state is not None,
+            "state": tracker_state.state if tracker_state else None,
+            "gps_accuracy": tracker_state.attributes.get("gps_accuracy") if tracker_state else None,
+        },
+        "work_zone": manager.work_zone,
+        "consumption_wh_km": manager.consumption_wh_km,
+        "state": async_redact_data(manager.tracker.state.to_dict(), TO_REDACT),
+    }
