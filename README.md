@@ -1,77 +1,189 @@
 <p align="center"><img src="custom_components/ma_tournee/brand/logo@2x.png" alt="Ma tournée" width="420"></p>
 
-# Ma tournée pour Home Assistant
+<h1 align="center">🛵 Ma tournée</h1>
 
-Suis tes **tournées de livraison en scooter** à partir de son traceur GPS.
+<p align="center">
+  <b>Tes tournées de livraison en scooter, comptées automatiquement dans Home Assistant.</b><br>
+  Kilomètres, temps dehors, livraisons, énergie à recharger et trajet maison ↔ travail, à partir du traceur GPS.
+</p>
 
-Avec un **lieu de travail** (une zone, par exemple le restaurant) : une tournée part du travail
-et y revient, et le **trajet maison ↔ travail est compté à part** (km et temps). Un départ du
-travail qui finit à la maison sans aucun arrêt est aussi compté comme trajet de retour.
-Sans lieu de travail : une tournée part de la maison et se termine au retour.
+<p align="center">
+  <a href="https://github.com/Dujonkev/ma-tournee/releases/latest"><img src="https://img.shields.io/github/v/release/Dujonkev/ma-tournee?label=version" alt="Dernière version"></a>
+  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-dépôt%20personnalisé-41BDF5.svg" alt="HACS"></a>
+  <img src="https://img.shields.io/badge/Home%20Assistant-2024.12%2B-blue.svg" alt="Home Assistant 2024.12+">
+  <a href="https://github.com/Dujonkev/ma-tournee/actions/workflows/validate.yaml"><img src="https://github.com/Dujonkev/ma-tournee/actions/workflows/validate.yaml/badge.svg" alt="Validation"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Dujonkev/ma-tournee" alt="Licence MIT"></a>
+</p>
 
-## Ce que tu obtiens
+Pas d'appli à lancer, pas de bouton à toucher : Ma tournée lit les positions du traceur de ton scooter et détecte seule les départs, les arrêts (≈ livraisons) et les retours. Tout reste dans ton Home Assistant.
+
+## Sommaire
+
+- [Démarrage rapide](#-démarrage-rapide)
+- [Comment une tournée est détectée](#-comment-une-tournée-est-détectée)
+- [Entités](#-entités)
+- [Réglages](#️-réglages)
+- [Carte prête à l'emploi](#-carte-prête-à-lemploi)
+- [Exemples d'automatisations](#-exemples-dautomatisations)
+- [Précision et limites](#-précision-et-limites)
+- [Dépannage](#-dépannage)
+
+## 🚀 Démarrage rapide
+
+1. **Installer** avec HACS, puis redémarrer Home Assistant :
+
+   [![Ouvrir dans HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Dujonkev&repository=ma-tournee&category=integration)
+
+   *(Ou manuellement : HACS → ⋮ → Dépôts personnalisés → `https://github.com/Dujonkev/ma-tournee`, catégorie **Intégration**.)*
+
+2. **Ajouter l'intégration** et choisir le traceur du scooter :
+
+   [![Ajouter l'intégration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ma_tournee)
+
+   Le traceur peut être un `device_tracker` (Tractive, Google Localiser, appli Home Assistant…) ou une **personne**, du moment que son état vaut `home` à la maison.
+
+3. *(Conseillé)* Choisir ton **lieu de travail** (une zone, par exemple le restaurant) : les trajets maison ↔ travail seront comptés à part.
+
+4. Coller la [carte prête à l'emploi](#-carte-prête-à-lemploi) sur un tableau de bord.
+
+Prérequis : Home Assistant **2024.12 ou ultérieur**. Installation manuelle possible : copier `custom_components/ma_tournee` dans `/config/custom_components/` puis redémarrer.
+
+## 🧭 Comment une tournée est détectée
+
+**Avec un lieu de travail** (recommandé si tu livres depuis un restaurant) :
+
+```
+🏠 Maison ──(trajet)──▶ 🍣 Travail ──(tournée)──▶ 📦 📦 📦 ──▶ 🍣 Travail ──(trajet)──▶ 🏠 Maison
+```
+
+- Une **tournée** part du travail et y revient.
+- Le **trajet maison ↔ travail** est compté à part (km et temps).
+- Un départ du travail qui finit à la maison est compté comme **trajet de retour** s'il n'a aucun arrêt et ne fait pas beaucoup plus que la ligne droite travail → maison (au plus 1,5 × + 1 km). Sinon, c'est une tournée.
+
+**Sans lieu de travail** : une tournée part de la maison et se termine au retour.
+
+**Arrêt** : rester immobile dans un rayon de 60 m pendant plus de 3 minutes (réglable) compte pour un arrêt, c'est-à-dire en général une livraison.
+
+Tout est conservé si Home Assistant redémarre pendant une tournée.
+
+## 🧩 Entités
 
 | Entité | Rôle |
 |---|---|
-| `binary_sensor` En tournée | Allumé du départ au retour (attributs : départ, km, arrêts de la tournée en cours) |
-| `sensor` Distance aujourd'hui | Km parcourus depuis minuit |
-| `sensor` Temps dehors aujourd'hui | Minutes passées en tournée |
-| `sensor` Arrêts aujourd'hui | Arrêts de plus de 3 min (≈ livraisons) |
-| `sensor` Tournées aujourd'hui | Nombre de départs |
-| `sensor` Énergie estimée aujourd'hui | kWh à recharger (tous les km × consommation réglée) |
-| `binary_sensor` Trajet maison ↔ travail | Allumé pendant le trajet (avec un lieu de travail) |
-| `sensor` Trajet maison ↔ travail aujourd'hui / cette semaine | Km de trajet, à part des tournées |
-| `sensor` Temps de trajet aujourd'hui | Minutes de trajet maison ↔ travail |
-| `sensor` Distance / temps cette semaine | Cumul du lundi au dimanche |
-| `sensor` Dernière tournée : distance, durée | Avec heure de départ, de retour et nombre d'arrêts |
+| `binary_sensor` **En tournée** | Allumé du départ au retour; départ, km et arrêts de la tournée en cours en attributs |
+| `binary_sensor` **Trajet maison ↔ travail** | Allumé pendant le trajet (avec un lieu de travail) |
+| `sensor` **Distance aujourd'hui** | Km parcourus en tournée depuis minuit |
+| `sensor` **Temps dehors aujourd'hui** | Minutes passées en tournée |
+| `sensor` **Arrêts aujourd'hui** | Arrêts de plus de 3 min (≈ livraisons) |
+| `sensor` **Tournées aujourd'hui** | Nombre de départs |
+| `sensor` **Énergie estimée aujourd'hui** | kWh à recharger (tous les km × consommation réglée) |
+| `sensor` **Trajet maison ↔ travail aujourd'hui** / **cette semaine** | Km de trajet, à part des tournées |
+| `sensor` **Temps de trajet aujourd'hui** | Minutes de trajet maison ↔ travail |
+| `sensor` **Distance cette semaine** / **Temps dehors cette semaine** | Cumul du lundi au dimanche |
+| `sensor` **Dernière tournée : distance** / **durée** | Avec heure de départ, de retour et nombre d'arrêts |
 
-Les compteurs « aujourd'hui » repartent à zéro à minuit ; les statistiques de Home Assistant
-gardent l'historique jour par jour (graphique « Km par jour » dans la carte ci-dessous).
-Tout est conservé si Home Assistant redémarre pendant une tournée.
+Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette semaine » le lundi. Les statistiques de Home Assistant gardent l'historique jour par jour : idéal pour un graphique « km par jour ».
 
-## Installation
+## ⚙️ Réglages
 
-1. HACS → ⋮ → **Dépôts personnalisés** → `https://github.com/Dujonkev/ma-tournee`, catégorie **Intégration**.
-2. Installe **Ma tournée**, redémarre Home Assistant.
-3. **Paramètres → Appareils et services → Ajouter une intégration → Ma tournée**, puis choisis
-   le traceur du scooter (un `device_tracker` ou une personne qui vaut « home » à la maison).
-
-### Réglages (Configurer)
+À l'ajout, puis à tout moment avec **Configurer** :
 
 | Réglage | Par défaut | Rôle |
 |---|---|---|
-| Lieu de travail | — | Zone d'où partent les tournées ; les trajets depuis la maison sont comptés à part |
+| Lieu de travail | — | Zone d'où partent les tournées; les trajets depuis la maison sont comptés à part |
 | Arrêt compté après | 3 min | Immobile dans un rayon de 60 m = un arrêt |
-| Consommation | 40 Wh/km | Pour estimer l'énergie à recharger |
-| Précision GPS minimale | 100 m | Positions moins précises ignorées pour les km |
-
-Les sauts de position impossibles (plus de 120 km/h) ne sont pas comptés.
-
-Une position moins précise que le réglage est quand même retenue si le déplacement depuis la
-dernière position est au moins **3 fois plus grand que l'imprécision** (ex. 150 m d'imprécision
-pour 2 km parcourus) : utile pour les traceurs comme Google Localiser, qui remontent peu de
-positions et souvent avec 100 à 200 m de précision.
-
-Avec un lieu de travail, un départ du travail qui rentre à la maison n'est compté comme simple
-trajet de retour que s'il n'a aucun arrêt **et** ne fait pas beaucoup plus de chemin que la
-ligne droite travail → maison (au plus 1,5 × + 1 km). Sinon, c'est une tournée.
+| Consommation du scooter | 40 Wh/km | Pour estimer l'énergie à recharger |
+| Précision GPS minimale | 100 m | Les positions moins précises sont ignorées pour les km (voir ci-dessous) |
 
 ## 🎨 Carte prête à l'emploi
 
-Colle [`examples/carte-dashboard.yaml`](examples/carte-dashboard.yaml) dans une carte manuelle :
-km, temps dehors, arrêts, énergie, graphique des 14 derniers jours et résumé de la semaine.
+Cartes natives uniquement : **Tableau de bord → ✏️ Modifier → + Ajouter une carte → Manuel**, puis colle [`examples/carte-dashboard.yaml`](examples/carte-dashboard.yaml). Elle affiche les km, le temps dehors, les arrêts, l'énergie, un graphique des 14 derniers jours et le résumé de la semaine.
 
-## Limites
+## 🤖 Exemples d'automatisations
 
-La distance dépend de la fréquence des positions envoyées par ton traceur : un traceur qui
-remonte sa position toutes les 5 minutes sous-estime les trajets sinueux (la distance est
-mesurée en ligne droite entre deux positions). Avec si peu de positions, les arrêts de
-livraison courts peuvent aussi passer inaperçus.
+Les identifiants dépendent du nom donné à l'intégration : adapte `ma_tournee_` à tes entités (**Paramètres → Appareils et services → Ma tournée**).
 
-## Versions
+<details>
+<summary>📊 Bilan de la soirée au retour</summary>
 
-Voir [CHANGELOG.md](CHANGELOG.md).
+```yaml
+alias: Ma tournée — bilan du jour
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.ma_tournee_en_tournee
+    from: "on"
+    to: "off"
+    for: "00:30:00"   # plus de tournée depuis 30 min = fin de service
+actions:
+  - action: notify.notify
+    data:
+      title: 🛵 Fin de service
+      message: >
+        {{ states('sensor.ma_tournee_tournees_aujourd_hui') }} tournées,
+        {{ states('sensor.ma_tournee_distance_aujourd_hui') }} km,
+        {{ states('sensor.ma_tournee_arrets_aujourd_hui') }} arrêts.
+```
+</details>
 
-## Licence
+<details>
+<summary>🔋 Penser à recharger le scooter</summary>
 
-MIT
+```yaml
+alias: Ma tournée — recharge
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.ma_tournee_energie_estimee_aujourd_hui
+    above: 1.5
+actions:
+  - action: notify.notify
+    data:
+      message: Pense à recharger le scooter ce soir (≈ {{ trigger.to_state.state }} kWh consommés).
+```
+</details>
+
+<details>
+<summary>🎛️ Lancer une scène au départ en tournée</summary>
+
+```yaml
+alias: Ma tournée — départ
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.ma_tournee_en_tournee
+    to: "on"
+actions:
+  - action: scene.turn_on
+    target:
+      entity_id: scene.depart_tournee
+```
+</details>
+
+## 📏 Précision et limites
+
+- **La distance dépend de la fréquence des positions** : elle est mesurée en ligne droite entre deux positions. Un traceur qui remonte sa position toutes les 5 minutes sous-estime les trajets sinueux, et peut manquer les arrêts de livraison très courts.
+- **Sauts GPS** : un déplacement impossible (plus de 120 km/h) n'est pas compté.
+- **Positions imprécises** : une position moins précise que le réglage est quand même retenue si le déplacement depuis la dernière position vaut au moins **3 fois l'imprécision** (par exemple 150 m d'imprécision pour 2 km parcourus). C'est utile avec Google Localiser, qui envoie peu de positions, souvent à 100–200 m près.
+- Une arrivée imprécise à la maison ou au travail ne fait pas perdre la dernière bonne position (si elle a moins de 15 minutes).
+
+## 🩺 Dépannage
+
+<details>
+<summary>Les km restent à 0 ou sont trop faibles</summary>
+
+Vérifie dans **Outils de développement → États** que le traceur expose `latitude`, `longitude` et `gps_accuracy`, et qu'il se met à jour souvent pendant la tournée. Si sa précision dépasse souvent 100 m, augmente la **précision GPS minimale**.
+</details>
+
+<details>
+<summary>Aucune tournée n'est détectée</summary>
+
+Le traceur doit valoir `home` à la maison et, avec un lieu de travail, entrer dans la zone choisie. Vérifie le rayon de ta zone maison et de ta zone travail.
+</details>
+
+<details>
+<summary>Signaler un problème</summary>
+
+**Paramètres → Appareils et services → Ma tournée → ⋮ → Télécharger les diagnostics** (positions masquées), puis ouvre une [issue](https://github.com/Dujonkev/ma-tournee/issues) avec ce fichier.
+</details>
+
+## 📄 Versions et licence
+
+Nouveautés : [CHANGELOG.md](CHANGELOG.md). Distribué sous licence [MIT](LICENSE).
