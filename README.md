@@ -107,7 +107,9 @@ L'appli **Ma tournée** pour Android pilote l'intégration depuis le téléphone
 - **historique** de toutes les tournées, jour par jour, avec le détail de chaque arrêt et son emplacement sur la carte ;
 - **export CSV** de toutes les données (tournées et arrêts).
 
-Installation : télécharge `MaTournee-<version>.apk` depuis les [releases](https://github.com/Dujonkev/ma-tournee/releases), ouvre-le sur le téléphone, puis saisis l'adresse de Home Assistant et un **jeton d'accès longue durée** (profil → Sécurité). Détails et compilation : [`android/README.md`](android/README.md).
+📥 **[Télécharger l'APK de la dernière version](https://github.com/Dujonkev/ma-tournee/releases/latest)** (fichier `MaTournee-x.y.z.apk` dans les *Assets*).
+
+Au premier lancement, saisis l'adresse de Home Assistant et un **jeton d'accès longue durée** (**Profil → Sécurité → Jetons d'accès longue durée**). Détails et compilation : [`android/README.md`](android/README.md).
 
 Les mêmes fonctions existent en **actions** Home Assistant, pour un script, un bouton ou une automatisation :
 
