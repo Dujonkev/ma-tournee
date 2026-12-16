@@ -1,0 +1,86 @@
+blueprint:
+  name: Ma tournée – Bilan de fin de service
+  description: >-
+    Quand tu n'es plus en tournée depuis un moment (fin de service), envoie le
+    bilan du jour : tournées, km, temps dehors, livraisons, pourboires et énergie
+    à recharger. Un seul bilan par soir grâce à l'heure minimale.
+  domain: automation
+  author: Dujonkev
+  source_url: https://github.com/Dujonkev/ma-tournee/blob/main/blueprints/automation/ma_tournee/bilan_fin_service.yaml
+  homeassistant:
+    min_version: 2024.12.0
+  input:
+    on_tour:
+      name: Capteur « En tournée »
+      selector:
+        entity:
+          filter:
+            - integration: ma_tournee
+              domain: binary_sensor
+    idle_for:
+      name: Fin de service après (sans tournée)
+      default:
+        minutes: 30
+      selector:
+        duration: {}
+    not_before:
+      name: Pas de bilan avant
+      description: Évite un bilan entre deux services (midi et soir).
+      default: "20:00:00"
+      selector:
+        time: {}
+    energy:
+      name: Capteur « Énergie estimée aujourd'hui » (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: ma_tournee
+              domain: sensor
+    notify_device:
+      name: Téléphone à prévenir
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+
+variables:
+  energy: !input energy
+
+triggers:
+  - trigger: state
+    entity_id: !input on_tour
+    from: "on"
+    to: "off"
+    for: !input idle_for
+
+conditions:
+  - condition: time
+    after: !input not_before
+
+actions:
+  - action: ma_tournee.get_tours
+    data:
+      limit: 50
+    response_variable: tours
+  - variables:
+      today: "{{ tours.today }}"
+      tips: >-
+        {% if tours.today.tips is defined %}{{ tours.today.tips }}{% else %}
+        {{ tours.history | selectattr('start', 'defined')
+           | selectattr('start', 'search', now().date().isoformat())
+           | map(attribute='tips') | sum | round(2) }}{% endif %}
+  - condition: template
+    value_template: "{{ today.tours | int(0) > 0 }}"
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: "🛵 Fin de service : {{ today.tours }} tournée{{ 's' if today.tours | int > 1 else '' }}"
+    message: >-
+      {{ today.distance_km }} km · {{ (today.minutes | float / 60) | round(1) }} h dehors ·
+      {{ today.stops }} livraison{{ 's' if today.stops | int > 1 else '' }}
+      {%- if tips | float > 0 %} · {{ tips }} € de pourboires{% endif %}
+      {%- if energy | length > 0 %} · {{ states(energy[0]) }} kWh à recharger{% endif %}.
+
+mode: single

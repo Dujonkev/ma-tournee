@@ -1,0 +1,47 @@
+# Carte « Ma tournée – ma semaine » (cartes natives de Home Assistant uniquement).
+# Tableau de bord → ✏️ Modifier → + Ajouter une carte → Manuel, puis colle ce YAML.
+# Les identifiants dépendent du nom donné à l'intégration : adapte « ma_tournee_ » à tes entités.
+type: vertical-stack
+cards:
+  - type: heading
+    heading: 📅 Ma semaine
+    heading_style: title
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.ma_tournee_distance_cette_semaine
+        name: Km en tournée
+        icon: mdi:map-marker-distance
+        color: orange
+      - type: tile
+        entity: sensor.ma_tournee_temps_dehors_cette_semaine
+        name: Temps dehors
+        icon: mdi:timer-outline
+      - type: tile
+        entity: sensor.ma_tournee_trajet_maison_travail_cette_semaine
+        name: Trajets maison ↔ travail
+        icon: mdi:home-city
+      - type: tile
+        entity: sensor.ma_tournee_derniere_tournee_distance
+        name: Dernière tournée
+        icon: mdi:moped
+  - type: statistics-graph
+    title: Km par jour (7 jours)
+    entities:
+      - entity: sensor.ma_tournee_distance_aujourd_hui
+        name: Km
+    days_to_show: 7
+    period: day
+    stat_types: [max]
+    chart_type: bar
+  - type: statistics-graph
+    title: Livraisons par jour (7 jours)
+    entities:
+      - entity: sensor.ma_tournee_arrets_aujourd_hui
+        name: Livraisons
+    days_to_show: 7
+    period: day
+    stat_types: [max]
+    chart_type: bar

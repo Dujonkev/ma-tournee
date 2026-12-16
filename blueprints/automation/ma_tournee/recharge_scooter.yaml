@@ -1,0 +1,84 @@
+blueprint:
+  name: Ma tournée – Rappel de recharge du scooter
+  description: >-
+    Le soir, si l'énergie consommée dans la journée dépasse un seuil et que le
+    scooter est à la maison, rappelle de le mettre en charge. Facultatif : ne
+    rien envoyer si la prise du chargeur consomme déjà (scooter en charge).
+  domain: automation
+  author: Dujonkev
+  source_url: https://github.com/Dujonkev/ma-tournee/blob/main/blueprints/automation/ma_tournee/recharge_scooter.yaml
+  homeassistant:
+    min_version: 2024.12.0
+  input:
+    energy:
+      name: Capteur « Énergie estimée aujourd'hui »
+      selector:
+        entity:
+          filter:
+            - integration: ma_tournee
+              domain: sensor
+    threshold:
+      name: Rappeler au-delà de
+      default: 1.0
+      selector:
+        number:
+          min: 0.1
+          max: 10
+          step: 0.1
+          unit_of_measurement: kWh
+    scooter:
+      name: Traceur du scooter
+      description: Le rappel n'est envoyé que s'il est à la maison.
+      selector:
+        entity:
+          filter:
+            - domain: [person, device_tracker]
+    check_time:
+      name: Heure du rappel
+      default: "21:30:00"
+      selector:
+        time: {}
+    charger_power:
+      name: Puissance de la prise du chargeur (facultatif)
+      description: Si elle dépasse 20 W, le scooter est déjà en charge et rien n'est envoyé.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: sensor
+              device_class: power
+    notify_device:
+      name: Téléphone à prévenir
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+
+variables:
+  energy: !input energy
+  threshold: !input threshold
+  charger_power: !input charger_power
+
+triggers:
+  - trigger: time
+    at: !input check_time
+
+conditions:
+  - condition: template
+    value_template: "{{ states(energy) | float(0) >= threshold | float }}"
+  - condition: state
+    entity_id: !input scooter
+    state: home
+  - condition: template
+    value_template: >-
+      {{ charger_power | length == 0 or states(charger_power[0]) | float(0) < 20 }}
+
+actions:
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: 🔌 Pense à recharger le scooter
+    message: "≈ {{ states(energy) | float(0) | round(2) }} kWh consommés aujourd'hui."
+
+mode: single

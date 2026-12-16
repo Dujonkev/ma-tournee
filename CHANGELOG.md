@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.4.0 — pourboires et blueprints
+
+- **Nouveaux capteurs « Pourboires aujourd'hui » et « Pourboires cette semaine »** : total des pourboires saisis avec les arrêts, dans la devise de Home Assistant. `ma_tournee.get_tours` les renvoie aussi (`today.tips`, `week.tips`).
+- **Blueprints** : « Bilan de fin de service », « Rappel de recharge du scooter », « Départ en tournée » (gilet, sac LED, lumières) et « Retour à la maison ».
+- **Carte « Ma semaine »** (`examples/carte-semaine.yaml`) : km et livraisons jour par jour.
+
 ## 1.3.0 — appli Android, tournées à la main et historique
 
 - **Appli Android Ma tournée** (`android/`) : démarrer / terminer une tournée, ajouter un arrêt

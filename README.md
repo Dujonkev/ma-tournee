@@ -28,7 +28,7 @@ Pas d'appli à lancer, pas de bouton à toucher : Ma tournée lit les positions 
 - [Réglages](#️-réglages)
 - [Appli Android et actions](#-appli-android-et-actions)
 - [Carte prête à l'emploi](#-carte-prête-à-lemploi)
-- [Exemples d'automatisations](#-exemples-dautomatisations)
+- [Blueprints et exemples](#-blueprints-et-exemples)
 - [Précision et limites](#-précision-et-limites)
 - [Dépannage](#-dépannage)
 
@@ -82,6 +82,7 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 | `sensor` **Trajet maison ↔ travail aujourd'hui** / **cette semaine** | Km de trajet, à part des tournées |
 | `sensor` **Temps de trajet aujourd'hui** | Minutes de trajet maison ↔ travail |
 | `sensor` **Distance cette semaine** / **Temps dehors cette semaine** | Cumul du lundi au dimanche |
+| `sensor` **Pourboires aujourd'hui** / **cette semaine** | Total des pourboires saisis avec les arrêts (appli Android ou `ma_tournee.add_stop`), dans la devise de Home Assistant |
 | `sensor` **Dernière tournée : distance** / **durée** | Avec heure de départ, de retour et nombre d'arrêts |
 
 Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette semaine » le lundi. Les statistiques de Home Assistant gardent l'historique jour par jour : idéal pour un graphique « km par jour ».
@@ -118,7 +119,7 @@ Les mêmes fonctions existent en **actions** Home Assistant, pour un script, un 
 | `ma_tournee.start_tour` | Démarre une tournée (position facultative) |
 | `ma_tournee.end_tour` | Termine la tournée en cours et la range dans l'historique |
 | `ma_tournee.add_stop` | Ajoute un arrêt : `latitude`, `longitude`, `gps_accuracy`, `name`, `note`, `tip`, `kind` (tous facultatifs ; sans position, celle du traceur). Démarre une tournée s'il n'y en a pas |
-| `ma_tournee.get_tours` | Renvoie la tournée en cours, les totaux du jour et de la semaine et l'historique (`limit`, 50 par défaut, 500 au plus) |
+| `ma_tournee.get_tours` | Renvoie la tournée en cours, les totaux du jour et de la semaine (km, minutes, arrêts, tournées, pourboires) et l'historique (`limit`, 50 par défaut, 500 au plus) |
 
 ```yaml
 # Bouton « livraison faite » sur un tableau de bord
@@ -134,47 +135,20 @@ L'historique garde les **500 dernières tournées** avec leurs arrêts. Les diag
 
 Cartes natives uniquement : **Tableau de bord → ✏️ Modifier → + Ajouter une carte → Manuel**, puis colle [`examples/carte-dashboard.yaml`](examples/carte-dashboard.yaml). Elle affiche les km, le temps dehors, les arrêts, l'énergie, un graphique des 14 derniers jours et le résumé de la semaine.
 
-## 🤖 Exemples d'automatisations
+**Autre carte : ma semaine.** Km, temps dehors et trajets de la semaine, dernière tournée, km et livraisons jour par jour sur 7 jours. YAML : [`examples/carte-semaine.yaml`](examples/carte-semaine.yaml).
+
+## 🤖 Blueprints et exemples
+
+| Blueprint | Rôle | Importer |
+|---|---|---|
+| 📊 **Bilan de fin de service** | Après la dernière tournée du soir : tournées, km, temps dehors, livraisons, pourboires et énergie à recharger | [![Importer](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDujonkev%2Fma-tournee%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fma_tournee%2Fbilan_fin_service.yaml) |
+| 🔌 **Rappel de recharge du scooter** | Le soir, si le scooter a beaucoup roulé et qu'il est à la maison (et pas déjà en charge) | [![Importer](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDujonkev%2Fma-tournee%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fma_tournee%2Frecharge_scooter.yaml) |
+| 🛵 **Départ en tournée** | Gilet chauffant selon la température, sac LED en mode livraison, lumières éteintes s'il n'y a plus personne : chaque partie facultative | [![Importer](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDujonkev%2Fma-tournee%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fma_tournee%2Fdepart_tournee.yaml) |
+| 🏠 **Retour à la maison** | Gilet et mode livraison coupés, lumières d'accueil la nuit tombée, rappel de recharge si besoin | [![Importer](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FDujonkev%2Fma-tournee%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fma_tournee%2Fretour_maison.yaml) |
+
+Après l'import : **Paramètres → Automatisations et scènes → Blueprints**, puis crée l'automatisation. « Départ » et « Retour » fonctionnent avec mes intégrations [Gilet chauffant](https://github.com/Dujonkev/heating-vest) et [Sac à dos LED](https://github.com/Dujonkev/loy-backpack), mais ne les rendent pas obligatoires. Pour le sac pendant la tournée, voir aussi le blueprint [Tournée de livraison](https://github.com/Dujonkev/loy-backpack#-blueprints).
 
 Les identifiants dépendent du nom donné à l'intégration : adapte `ma_tournee_` à tes entités (**Paramètres → Appareils et services → Ma tournée**).
-
-<details>
-<summary>📊 Bilan de la soirée au retour</summary>
-
-```yaml
-alias: Ma tournée — bilan du jour
-triggers:
-  - trigger: state
-    entity_id: binary_sensor.ma_tournee_en_tournee
-    from: "on"
-    to: "off"
-    for: "00:30:00"   # plus de tournée depuis 30 min = fin de service
-actions:
-  - action: notify.notify
-    data:
-      title: 🛵 Fin de service
-      message: >
-        {{ states('sensor.ma_tournee_tournees_aujourd_hui') }} tournées,
-        {{ states('sensor.ma_tournee_distance_aujourd_hui') }} km,
-        {{ states('sensor.ma_tournee_arrets_aujourd_hui') }} arrêts.
-```
-</details>
-
-<details>
-<summary>🔋 Penser à recharger le scooter</summary>
-
-```yaml
-alias: Ma tournée — recharge
-triggers:
-  - trigger: numeric_state
-    entity_id: sensor.ma_tournee_energie_estimee_aujourd_hui
-    above: 1.5
-actions:
-  - action: notify.notify
-    data:
-      message: Pense à recharger le scooter ce soir (≈ {{ trigger.to_state.state }} kWh consommés).
-```
-</details>
 
 <details>
 <summary>🎛️ Lancer une scène au départ en tournée</summary>

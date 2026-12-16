@@ -284,6 +284,7 @@ def _totals_view(totals: Totals) -> dict[str, Any]:
         "tours": totals.trips,
         "commute_distance_km": round(totals.commute_distance_m / 1000, 2),
         "commute_minutes": round(totals.commute_seconds / 60, 1),
+        "tips": round(totals.tips, 2),
     }
 
 

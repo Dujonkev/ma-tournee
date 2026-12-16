@@ -50,6 +50,12 @@
       },
       "trajet_distance_semaine": {
         "default": "mdi:calendar-week-outline"
+      },
+      "pourboires_aujourdhui": {
+        "default": "mdi:hand-coin"
+      },
+      "pourboires_semaine": {
+        "default": "mdi:hand-coin-outline"
       }
     }
   }

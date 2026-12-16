@@ -1,0 +1,134 @@
+blueprint:
+  name: Ma tournée – Retour à la maison (fin de service)
+  description: >-
+    Quand tu rentres à la maison après une tournée : gilet chauffant et mode
+    livraison du sac coupés, lumières d'accueil allumées (le soir), et rappel de
+    recharge si le scooter a beaucoup roulé. Chaque partie est facultative.
+  domain: automation
+  author: Dujonkev
+  source_url: https://github.com/Dujonkev/ma-tournee/blob/main/blueprints/automation/ma_tournee/retour_maison.yaml
+  homeassistant:
+    min_version: 2024.12.0
+  input:
+    scooter:
+      name: Traceur du scooter (ou ta personne)
+      description: Passe à « home » quand tu arrives à la maison.
+      selector:
+        entity:
+          filter:
+            - domain: [person, device_tracker]
+    tours_today:
+      name: Capteur « Tournées aujourd'hui »
+      description: Rien ne se passe si tu n'as fait aucune tournée dans la journée.
+      selector:
+        entity:
+          filter:
+            - integration: ma_tournee
+              domain: sensor
+    vest_heating:
+      name: Gilet chauffant à couper (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: heating_vest
+              domain: switch
+    backpack_mode:
+      name: Sac LED – « Mode livraison » à couper (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: loy_backpack
+              domain: switch
+    welcome_lights:
+      name: Lumières d'accueil (facultatif, seulement la nuit tombée)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    energy:
+      name: Capteur « Énergie estimée aujourd'hui » (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: ma_tournee
+              domain: sensor
+    energy_threshold:
+      name: Rappel de recharge au-delà de
+      default: 1.0
+      selector:
+        number:
+          min: 0.1
+          max: 10
+          step: 0.1
+          unit_of_measurement: kWh
+    notify_device:
+      name: Téléphone à prévenir (rappel de recharge)
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+
+variables:
+  tours_today: !input tours_today
+  vest_heating: !input vest_heating
+  backpack_mode: !input backpack_mode
+  welcome_lights: !input welcome_lights
+  energy: !input energy
+  energy_threshold: !input energy_threshold
+
+triggers:
+  - trigger: state
+    entity_id: !input scooter
+    to: home
+    for:
+      minutes: 1
+
+conditions:
+  - condition: template
+    value_template: "{{ states(tours_today) | int(0) > 0 }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ vest_heating | length > 0 }}"
+    then:
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: !input vest_heating
+  - if:
+      - condition: template
+        value_template: "{{ backpack_mode | length > 0 }}"
+    then:
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: !input backpack_mode
+  - if:
+      - condition: template
+        value_template: "{{ welcome_lights | length > 0 and is_state('sun.sun', 'below_horizon') }}"
+    then:
+      - action: light.turn_on
+        continue_on_error: true
+        target:
+          entity_id: !input welcome_lights
+  - if:
+      - condition: template
+        value_template: >-
+          {{ energy | length > 0 and states(energy[0]) | float(0) >= energy_threshold | float }}
+    then:
+      - domain: mobile_app
+        type: notify
+        device_id: !input notify_device
+        title: 🔌 Bienvenue ! Pense à recharger le scooter
+        message: "≈ {{ states(energy[0]) | float(0) | round(2) }} kWh consommés aujourd'hui."
+
+mode: single

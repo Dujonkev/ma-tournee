@@ -101,3 +101,25 @@ def test_old_storage_still_loads():
     state = TourState.from_dict(old)
     assert state.history == [] and not state.manual_tour
     assert state.current.deliveries == [] and not state.current.manual
+
+
+def test_tips_are_summed_for_today_and_week():
+    t = TourTracker(stop_minutes=3, has_work=True)
+    t.roll_periods(T0)
+    t.update(T0, "work", *WORK)
+    t.add_delivery(T0 + timedelta(minutes=5), *_north(*WORK, 800), tip=2.5)
+    t.add_delivery(T0 + timedelta(minutes=9), *_north(*WORK, 1600), tip="1,5")  # illisible : ignoré
+    t.add_delivery(T0 + timedelta(minutes=12), *_north(*WORK, 2400), tip="3")
+    t.add_delivery(T0 + timedelta(minutes=15), *_north(*WORK, 3200))
+    assert t.state.today.tips == 5.5
+    assert t.state.this_week.tips == 5.5
+    assert t.state.today.stops == 4
+
+    # Le lendemain, le jour repart à zéro mais pas la semaine.
+    t.roll_periods(T0 + timedelta(days=1))
+    assert t.state.today.tips == 0
+    assert t.state.this_week.tips == 5.5
+
+    # Les pourboires survivent à un redémarrage (sauvegarde / rechargement).
+    restored = TourState.from_dict(t.state.to_dict())
+    assert restored.this_week.tips == 5.5

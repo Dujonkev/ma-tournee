@@ -28,6 +28,14 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def _as_amount(value: Any) -> float:
+    """Montant d'un pourboire (0 si absent ou illisible)."""
+    try:
+        return max(0.0, float(value or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 @dataclass
 class Totals:
     """Cumul sur une période (jour, semaine)."""
@@ -39,6 +47,8 @@ class Totals:
     # Trajets maison ↔ travail, comptés à part.
     commute_distance_m: float = 0.0
     commute_seconds: float = 0.0
+    # Pourboires saisis avec les arrêts (appli Android ou ma_tournee.add_stop).
+    tips: float = 0.0
 
 
 @dataclass
@@ -443,7 +453,7 @@ class TourTracker:
                 stop[key] = value
         s.current.deliveries.append(stop)
         s.current.stops += 1
-        self._add(stops=1)
+        self._add(stops=1, tips=_as_amount(tip))
         if lat is not None and lon is not None:
             # Le GPS ne recomptera pas cet arrêt s'il reste au même endroit.
             s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()

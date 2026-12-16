@@ -1,0 +1,137 @@
+blueprint:
+  name: Ma tournée – Départ en tournée (gilet, sac, lumières)
+  description: >-
+    Au départ d'une tournée : le gilet chauffant se met en route selon la
+    température, le sac à dos LED passe en mode livraison et les lumières de la
+    maison s'éteignent s'il n'y a plus personne. Chaque partie est facultative.
+  domain: automation
+  author: Dujonkev
+  source_url: https://github.com/Dujonkev/ma-tournee/blob/main/blueprints/automation/ma_tournee/depart_tournee.yaml
+  homeassistant:
+    min_version: 2024.12.0
+  input:
+    on_tour:
+      name: Capteur « En tournée »
+      selector:
+        entity:
+          filter:
+            - integration: ma_tournee
+              domain: binary_sensor
+    vest_heating:
+      name: Gilet chauffant – interrupteur « Chauffage » (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: heating_vest
+              domain: switch
+    vest_level:
+      name: Gilet chauffant – sélecteur « Niveau » (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: heating_vest
+              domain: select
+    outside_temperature:
+      name: Température extérieure (pour le gilet)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: sensor
+              device_class: temperature
+    no_heat_above:
+      name: Pas de chauffe au-dessus de
+      default: 16
+      selector:
+        number:
+          min: 5
+          max: 25
+          step: 0.5
+          unit_of_measurement: °C
+    backpack_mode:
+      name: Sac LED – interrupteur « Mode livraison » (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: loy_backpack
+              domain: switch
+    lights_off:
+      name: Lumières à éteindre (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    nobody_home:
+      name: N'éteindre que si ces personnes sont absentes (facultatif)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: person
+
+variables:
+  vest_heating: !input vest_heating
+  vest_level: !input vest_level
+  outside_temperature: !input outside_temperature
+  no_heat_above: !input no_heat_above
+  backpack_mode: !input backpack_mode
+  lights_off: !input lights_off
+  nobody_home: !input nobody_home
+  temp: "{{ states(outside_temperature[0]) | float(10) if outside_temperature | length > 0 else 10 }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input on_tour
+    from: "off"
+    to: "on"
+
+actions:
+  - parallel:
+      - if:
+          - condition: template
+            value_template: "{{ vest_heating | length > 0 and temp | float < no_heat_above | float }}"
+        then:
+          - if:
+              - condition: template
+                value_template: "{{ vest_level | length > 0 }}"
+            then:
+              - action: select.select_option
+                continue_on_error: true
+                target:
+                  entity_id: !input vest_level
+                data:
+                  option: "{{ '3' if temp | float < 8 else '2' if temp | float < 12 else '1' }}"
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id: !input vest_heating
+      - if:
+          - condition: template
+            value_template: "{{ backpack_mode | length > 0 }}"
+        then:
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id: !input backpack_mode
+      - if:
+          - condition: template
+            value_template: >-
+              {{ lights_off | length > 0 and
+                 (nobody_home | length == 0 or nobody_home | select('is_state', 'home') | list | length == 0) }}
+        then:
+          - action: light.turn_off
+            continue_on_error: true
+            target:
+              entity_id: !input lights_off
+
+mode: single

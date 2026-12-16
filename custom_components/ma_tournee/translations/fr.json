@@ -75,6 +75,12 @@
       "temps_dehors_semaine": {
         "name": "Temps dehors cette semaine"
       },
+      "pourboires_aujourdhui": {
+        "name": "Pourboires aujourd'hui"
+      },
+      "pourboires_semaine": {
+        "name": "Pourboires cette semaine"
+      },
       "derniere_tournee_distance": {
         "name": "Dernière tournée : distance"
       },

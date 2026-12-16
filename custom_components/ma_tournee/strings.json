@@ -75,6 +75,12 @@
       "temps_dehors_semaine": {
         "name": "Time out this week"
       },
+      "pourboires_aujourdhui": {
+        "name": "Tips today"
+      },
+      "pourboires_semaine": {
+        "name": "Tips this week"
+      },
       "derniere_tournee_distance": {
         "name": "Last tour distance"
       },

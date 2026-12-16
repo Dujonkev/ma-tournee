@@ -98,6 +98,18 @@ SENSORS: tuple[TourSensorDescription, ...] = (
         value_fn=lambda m: round(m.tracker.state.this_week.seconds / 3600, 2),
     ),
     TourSensorDescription(
+        key="pourboires_aujourdhui",
+        device_class=SensorDeviceClass.MONETARY,
+        suggested_display_precision=2,
+        value_fn=lambda m: round(m.tracker.state.today.tips, 2),
+    ),
+    TourSensorDescription(
+        key="pourboires_semaine",
+        device_class=SensorDeviceClass.MONETARY,
+        suggested_display_precision=2,
+        value_fn=lambda m: round(m.tracker.state.this_week.tips, 2),
+    ),
+    TourSensorDescription(
         key="derniere_tournee_distance",
         device_class=SensorDeviceClass.DISTANCE,
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
@@ -157,6 +169,12 @@ class TourSensor(TourEntity, SensorEntity):
     @property
     def native_value(self):
         return self.entity_description.value_fn(self.manager)
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self.entity_description.device_class == SensorDeviceClass.MONETARY:
+            return self.hass.config.currency if self.hass else None
+        return self.entity_description.native_unit_of_measurement
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
