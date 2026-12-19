@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.5.0 — totaux du mois et carnet de clients
+
+- **Correction** : un simple retour du travail commencé juste après minuit (avant 1 h en hiver, 2 h en été) comptait une tournée en trop. Les dates sont maintenant comparées en heure locale.
+- **Nouveaux capteurs « ce mois-ci »** : distance, temps dehors, arrêts, tournées, pourboires et trajets maison ↔ travail. À la mise à jour, le mois en cours est reconstitué avec l'historique des tournées (sauf les trajets maison ↔ travail, qui n'y figurent pas). `ma_tournee.get_tours` renvoie aussi `month`.
+- **Appli Android 1.1.0** : **carnet de clients** (nom, téléphone, adresse, codes d'immeuble, note, historique des pourboires), choix d'un client pour un arrêt, appel, itinéraire, ajout aux contacts du téléphone, sauvegarde et restauration. Le carnet reste sur le téléphone.
+
 ## 1.4.0 — pourboires et blueprints
 
 - **Nouveaux capteurs « Pourboires aujourd'hui » et « Pourboires cette semaine »** : total des pourboires saisis avec les arrêts, dans la devise de Home Assistant. `ma_tournee.get_tours` les renvoie aussi (`today.tips`, `week.tips`).

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 import math
 from typing import Any
 
@@ -38,7 +38,7 @@ def _as_amount(value: Any) -> float:
 
 @dataclass
 class Totals:
-    """Cumul sur une période (jour, semaine)."""
+    """Cumul sur une période (jour, semaine, mois)."""
 
     distance_m: float = 0.0
     seconds: float = 0.0
@@ -62,12 +62,14 @@ class Trip:
     # Point de départ, pour reconnaître un simple trajet de retour.
     start_lat: float | None = None
     start_lon: float | None = None
-    # Parts of this active trip recorded in the current day/week. These reset
+    # Parts of this active trip recorded in the current day/week/month. These reset
     # with the totals so a later reclassification never subtracts prior periods.
     today_distance_m: float = 0.0
     today_seconds: float = 0.0
     week_distance_m: float = 0.0
     week_seconds: float = 0.0
+    month_distance_m: float = 0.0
+    month_seconds: float = 0.0
     # Tournée démarrée à la main (appli, action) plutôt que par le GPS.
     manual: bool = False
     # Arrêts saisis à la main : heure, position et infos (note, pourboire…).
@@ -85,8 +87,10 @@ class TourState:
 
     day: str = ""
     week: str = ""
+    month: str = ""
     today: Totals = field(default_factory=Totals)
     this_week: Totals = field(default_factory=Totals)
+    this_month: Totals = field(default_factory=Totals)
     current: Trip | None = None
     last: Trip | None = None
     # « tournee » (parti du travail), « trajet » (parti de la maison) ou None.
@@ -122,11 +126,12 @@ class TourState:
             **{
                 k: v
                 for k, v in data.items()
-                if k in known and k not in ("today", "this_week", "current", "last")
+                if k in known and k not in ("today", "this_week", "this_month", "current", "last")
             }
         )
         state.today = Totals(**data.get("today", {}))
         state.this_week = Totals(**data.get("this_week", {}))
+        state.this_month = Totals(**data.get("this_month", {}))
         state.current = Trip(**data["current"]) if data.get("current") else None
         state.last = Trip(**data["last"]) if data.get("last") else None
         if state.current is not None and state.mode is None:
@@ -156,6 +161,8 @@ class TourTracker:
         self.state = state or TourState()
         self.stop_minutes = stop_minutes
         self.has_work = has_work
+        # Fuseau local, donné par roll_periods : les heures stockées sont en UTC.
+        self._tz: tzinfo | None = None
 
     @property
     def active(self) -> bool:
@@ -166,7 +173,8 @@ class TourTracker:
         return self.state.mode == MODE_COMMUTE
 
     def roll_periods(self, local_now: datetime) -> None:
-        """Remet à zéro le jour / la semaine quand ils changent."""
+        """Remet à zéro le jour / la semaine / le mois quand ils changent."""
+        self._tz = local_now.tzinfo
         day = local_now.date().isoformat()
         iso = local_now.isocalendar()
         week = f"{iso.year}-W{iso.week:02d}"
@@ -182,9 +190,48 @@ class TourTracker:
             if self.state.current is not None:
                 self.state.current.week_distance_m = 0.0
                 self.state.current.week_seconds = 0.0
+        month = day[:7]
+        if not self.state.month:
+            # Mise à jour depuis une version sans totaux mensuels.
+            self.state.month = month
+            self._seed_month(local_now)
+        elif self.state.month != month:
+            self.state.month = month
+            self.state.this_month = Totals()
+            if self.state.current is not None:
+                self.state.current.month_distance_m = 0.0
+                self.state.current.month_seconds = 0.0
+
+    def _local(self, value: str) -> datetime:
+        """Date enregistrée (UTC) ramenée à l'heure locale, celle des périodes."""
+        moment = datetime.fromisoformat(value)
+        return moment.astimezone(self._tz) if self._tz and moment.tzinfo else moment
+
+    def _seed_month(self, local_now: datetime) -> None:
+        """Reconstitue le mois en cours avec l'historique des tournées."""
+        totals = Totals()
+        trips = [Trip(**t) for t in self.state.history]
+        current = self.state.current
+        if current is not None:
+            trips.append(current)
+        for trip in trips:
+            if self._local(trip.start).date().isoformat()[:7] != self.state.month:
+                continue
+            seconds = trip.duration_s(local_now)
+            if trip is current:
+                if self.state.last_time:
+                    # Le temps écoulé depuis last_time sera ajouté par le prochain tic.
+                    seconds = trip.duration_s(datetime.fromisoformat(self.state.last_time))
+                trip.month_distance_m, trip.month_seconds = trip.distance_m, seconds
+            totals.distance_m += trip.distance_m
+            totals.seconds += seconds
+            totals.stops += trip.stops
+            totals.trips += 1
+            totals.tips += sum(_as_amount(d.get("tip")) for d in trip.deliveries)
+        self.state.this_month = totals
 
     def _add(self, **values: float) -> None:
-        for totals in (self.state.today, self.state.this_week):
+        for totals in (self.state.today, self.state.this_week, self.state.this_month):
             for key, value in values.items():
                 setattr(totals, key, getattr(totals, key) + value)
 
@@ -194,6 +241,7 @@ class TourTracker:
             if self.state.current is not None:
                 self.state.current.today_seconds += seconds
                 self.state.current.week_seconds += seconds
+                self.state.current.month_seconds += seconds
         elif self.state.mode == MODE_COMMUTE:
             self._add(commute_seconds=seconds)
 
@@ -203,6 +251,7 @@ class TourTracker:
                 self.state.current.distance_m += meters
                 self.state.current.today_distance_m += meters
                 self.state.current.week_distance_m += meters
+                self.state.current.month_distance_m += meters
             self._add(distance_m=meters)
         elif self.state.mode == MODE_COMMUTE:
             self._add(commute_distance_m=meters)
@@ -220,13 +269,23 @@ class TourTracker:
         this_week.commute_distance_m += trip.week_distance_m
         this_week.commute_seconds += trip.week_seconds
 
-        started = datetime.fromisoformat(trip.start)
+        this_month = self.state.this_month
+        this_month.distance_m = max(0.0, this_month.distance_m - trip.month_distance_m)
+        this_month.seconds = max(0.0, this_month.seconds - trip.month_seconds)
+        this_month.commute_distance_m += trip.month_distance_m
+        this_month.commute_seconds += trip.month_seconds
+
+        # Les périodes sont en heure locale : comparer le départ en heure locale
+        # aussi, sinon un retour juste après minuit laisse une tournée en trop.
+        started = self._local(trip.start)
         started_iso = started.isocalendar()
         started_week = f"{started_iso.year}-W{started_iso.week:02d}"
         if started.date().isoformat() == self.state.day:
             today.trips = max(0, today.trips - 1)
         if started_week == self.state.week:
             this_week.trips = max(0, this_week.trips - 1)
+        if started.date().isoformat()[:7] == self.state.month:
+            this_month.trips = max(0, this_month.trips - 1)
 
     def update(
         self,

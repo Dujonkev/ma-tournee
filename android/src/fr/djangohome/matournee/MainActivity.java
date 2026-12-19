@@ -18,13 +18,17 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.ContactsContract;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -48,6 +52,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -76,6 +81,8 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_URL = "https://home.django-home.fr";
     private static final String DOMAIN = "ma_tournee";
     private static final int REQ_LOCATION = 42;
+    private static final int REQ_BACKUP = 43;
+    private static final int REQ_RESTORE = 44;
     private static final long REFRESH_MS = 30_000;
     private static final int HISTORY_LIMIT = 500;
     private static final Locale FR = Locale.FRANCE;
@@ -89,7 +96,9 @@ public class MainActivity extends Activity {
     private TextView statusLine;
     private TextView tourTimer;
     private JSONObject data;          // réponse de ma_tournee.get_tours
-    private String tab = "tour";      // "tour" ou "history"
+    private String tab = "tour";      // "tour", "history" ou "clients"
+    private ClientBook clients = new ClientBook();
+    private String clientQuery = "";
     private String lastSignature = "";
     private boolean busy = false;
     private boolean resumed = false;
@@ -128,6 +137,8 @@ public class MainActivity extends Activity {
         content = vertical();
         page.addView(content);
 
+        loadClients();
+        render(true);
         if (token().isEmpty()) showSettings(true);
     }
 
@@ -250,6 +261,10 @@ public class MainActivity extends Activity {
     }
 
     private void send(String service, JSONObject body, String success) {
+        send(service, body, success, null);
+    }
+
+    private void send(String service, JSONObject body, String success, Runnable onSuccess) {
         busy = true;
         setStatus("Envoi…", MUTED);
         io.execute(() -> {
@@ -257,6 +272,7 @@ public class MainActivity extends Activity {
                 action(service, body, false);
                 ui.post(() -> {
                     busy = false;
+                    if (onSuccess != null) onSuccess.run();
                     toast(success);
                     refresh(false);
                 });
@@ -333,7 +349,22 @@ public class MainActivity extends Activity {
 
         EditText name = input("Nom, client ou n° de commande");
         name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        EditText note = input("Note : étage, code, remarque…");
+        // Client du carnet (facultatif) : son pourboire s'ajoute à son historique sur le téléphone.
+        String[] clientId = {null};
+        TextView clientInfo = text("", 13, PRIMARY, false);
+        clientInfo.setVisibility(View.GONE);
+        Button pick = bigButton("👤  Choisir un client", CARD_2, TEXT);
+        pick.setOnClickListener(v -> pickClient(c -> {
+            clientId[0] = c.optString("id");
+            name.setText(c.optString("name"));
+            pick.setText("👤  " + c.optString("name"));
+            String info = clientInfo(c);
+            clientInfo.setText(info);
+            clientInfo.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
+        }));
+        box.addView(pick, matchWrap());
+        box.addView(clientInfo);
+        EditText note = input("Note : remarque, commande…");
         note.setSingleLine(false);
         note.setMinLines(2);
         note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -363,14 +394,21 @@ public class MainActivity extends Activity {
                 String p = tip.getText().toString().trim().replace(',', '.');
                 if (!n.isEmpty()) body.put("name", n);
                 if (!t.isEmpty()) body.put("note", t);
+                double given = 0;
                 if (!p.isEmpty()) {
                     double value;
                     try { value = Double.parseDouble(p); } catch (NumberFormatException e) { tip.setError("Nombre invalide"); return; }
                     if (value < 0) { tip.setError("Positif"); return; }
                     body.put("tip", value);
+                    given = value;
                 }
                 dialog.dismiss();
-                send("add_stop", body, "＋ Arrêt enregistré");
+                final double tipValue = given;
+                final String when = OffsetDateTime.now().toString();
+                send("add_stop", body, "＋ Arrêt enregistré", clientId[0] == null ? null : () -> {
+                    try { clients.addVisit(clientId[0], when, tipValue); } catch (Exception e) { toast(e.getMessage()); }
+                    saveClients();
+                });
             } catch (Exception e) { toast(e.getMessage()); }
         }));
         dialog.show();
@@ -388,25 +426,33 @@ public class MainActivity extends Activity {
 
     private void render(boolean force) {
         String sig = signature();
-        if (!force && sig.equals(lastSignature)) return;
+        // L'onglet Clients ne dépend pas de Home Assistant : ne pas couper une recherche en cours.
+        if (!force && (sig.equals(lastSignature) || "clients".equals(tab))) return;
         lastSignature = sig;
         content.removeAllViews();
         tourTimer = null;
-        if (data == null) return;
 
         LinearLayout tabs = horizontal();
         Button t1 = pill("Tournée", "tour".equals(tab));
-        Button t2 = pill("Historique (" + data.optInt("history_total") + ")", "history".equals(tab));
+        Button t2 = pill("Historique" + (data == null ? "" : " (" + data.optInt("history_total") + ")"), "history".equals(tab));
+        Button t3 = pill("Clients (" + clients.size() + ")", "clients".equals(tab));
+        t3.setOnClickListener(v -> { tab = "clients"; render(true); });
         t1.setOnClickListener(v -> { tab = "tour"; render(true); });
         t2.setOnClickListener(v -> { tab = "history"; render(true); });
         LinearLayout.LayoutParams lp = wrap();
         lp.setMargins(0, 0, dp(8), 0);
         tabs.addView(t1, lp);
-        tabs.addView(t2, wrap());
-        content.addView(tabs);
+        tabs.addView(t2, lp);
+        tabs.addView(t3, wrap());
+        android.widget.HorizontalScrollView tabScroll = new android.widget.HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.addView(tabs);
+        content.addView(tabScroll);
         space(12);
 
-        if ("history".equals(tab)) renderHistory();
+        if ("clients".equals(tab)) renderClients();
+        else if (data == null) content.addView(text("En attente de Home Assistant…", 14, MUTED, false));
+        else if ("history".equals(tab)) renderHistory();
         else renderTour();
     }
 
@@ -470,6 +516,16 @@ public class MainActivity extends Activity {
         space(16);
         content.addView(sectionTitle("Cette semaine"));
         content.addView(totalsRow(data.optJSONObject("week"), true));
+        JSONObject month = data.optJSONObject("month");  // Ma tournée 1.5.0 ou plus
+        if (month != null) {
+            space(16);
+            content.addView(sectionTitle("Ce mois-ci"));
+            content.addView(totalsRow(month, true));
+            space(8);
+            LinearLayout tips = horizontal();
+            tips.addView(stat(euros(month.optDouble("tips")), "pourboires du mois"), weight());
+            content.addView(tips);
+        }
     }
 
     private View totalsRow(JSONObject t, boolean hours) {
@@ -658,6 +714,294 @@ public class MainActivity extends Activity {
         if (v == null) return "";
         String s = v.replace("\r", " ").replace("\n", " ");
         return s.contains(";") || s.contains("\"") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
+    }
+
+    // ------------------------------------------------------------------ clients
+
+    private interface ClientCallback { void done(JSONObject client); }
+
+    private void loadClients() {
+        String saved = prefs.getString("clients", "");
+        if (saved.isEmpty()) return;
+        try { clients = ClientBook.parse(saved); } catch (Exception e) {
+            // Ne jamais écraser un carnet illisible : on en garde une copie.
+            prefs.edit().putString("clients_illisible", saved).apply();
+            toast("Carnet de clients illisible : une copie est conservée");
+        }
+    }
+
+    private void saveClients() {
+        try { prefs.edit().putString("clients", clients.toJson()).apply(); }
+        catch (Exception e) { toast("Clients non enregistrés : " + e.getMessage()); }
+        if ("clients".equals(tab)) render(true);
+    }
+
+    private static String clientInfo(JSONObject c) {
+        StringBuilder sb = new StringBuilder();
+        if (!c.optString("address").isEmpty()) sb.append("📍 ").append(c.optString("address"));
+        if (!c.optString("codes").isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("🔑 ").append(c.optString("codes"));
+        if (!c.optString("note").isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("📝 ").append(c.optString("note"));
+        return sb.toString();
+    }
+
+    private void renderClients() {
+        Button add = bigButton("＋  Nouveau client", PRIMARY, ON_PRIMARY);
+        add.setOnClickListener(v -> editClient(null, null));
+        content.addView(add, matchWrap());
+        space(8);
+        EditText search = input("Rechercher un nom, une adresse, un numéro…");
+        search.setSingleLine(true);
+        search.setText(clientQuery);
+        content.addView(search);
+        LinearLayout list = card();
+        fillClients(list, c -> clientDetail(c.optString("id")));
+        onTextChange(search, q -> {
+            clientQuery = q;
+            fillClients(list, c -> clientDetail(c.optString("id")));
+        });
+        content.addView(list);
+        space(12);
+        LinearLayout row = horizontal();
+        Button backup = bigButton("⇪  Sauvegarder", CARD_2, TEXT);
+        backup.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Sauvegarder les clients ?")
+                .setMessage("Le fichier n'est pas chiffré : il contient les coordonnées et les codes d'immeuble. Range-le dans un endroit privé.")
+                .setPositiveButton("Choisir où", (d, w) -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_BACKUP))
+                .setNegativeButton("Annuler", null).show());
+        Button restore = bigButton("⇩  Restaurer", CARD_2, TEXT);
+        restore.setOnClickListener(v -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_RESTORE));
+        row.addView(backup, weight());
+        row.addView(gap());
+        row.addView(restore, weight());
+        content.addView(row);
+        space(8);
+        content.addView(text("Le carnet reste sur ce téléphone. Il est effacé si tu désinstalles l'appli : pense à le sauvegarder.", 12, MUTED, false));
+    }
+
+    private void fillClients(LinearLayout list, ClientCallback onClick) {
+        list.removeAllViews();
+        List<JSONObject> found = clients.search(clientQuery);
+        if (found.isEmpty()) {
+            list.addView(text(clients.size() == 0 ? "Aucun client enregistré pour l'instant." : "Aucun client trouvé.", 14, MUTED, false));
+            return;
+        }
+        for (int i = 0; i < found.size(); i++) {
+            JSONObject c = found.get(i);
+            if (i > 0) list.addView(divider());
+            LinearLayout row = vertical();
+            row.setPadding(0, dp(10), 0, dp(10));
+            row.addView(text(c.optString("name"), 15, TEXT, true));
+            if (!c.optString("address").isEmpty()) row.addView(text(c.optString("address"), 13, MUTED, false));
+            int visits = c.optJSONArray("visits").length();
+            if (visits > 0) row.addView(text(visits + " livraison(s) · " + euros(ClientBook.tips(c)) + " de pourboires", 13, SUCCESS, false));
+            row.setClickable(true);
+            row.setOnClickListener(v -> onClick.done(c));
+            list.addView(row);
+        }
+    }
+
+    private interface TextCallback { void done(String value); }
+
+    private void onTextChange(EditText field, TextCallback cb) {
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { cb.done(s.toString()); }
+        });
+    }
+
+    /** Choix d'un client du carnet pour un arrêt, ou création d'un nouveau. */
+    private void pickClient(ClientCallback cb) {
+        clientQuery = "";
+        LinearLayout box = vertical();
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText search = input("Rechercher…");
+        search.setSingleLine(true);
+        LinearLayout list = vertical();
+        box.addView(search);
+        box.addView(list);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Choisir un client")
+                .setView(scroll)
+                .setPositiveButton("＋ Nouveau", (d, w) -> editClient(null, cb))
+                .setNegativeButton("Annuler", null)
+                .create();
+        ClientCallback chosen = c -> { dialog.dismiss(); cb.done(c); };
+        fillClients(list, chosen);
+        onTextChange(search, q -> { clientQuery = q; fillClients(list, chosen); });
+        dialog.setOnDismissListener(d -> clientQuery = "");
+        dialog.show();
+    }
+
+    private void editClient(JSONObject client, ClientCallback onSaved) {
+        LinearLayout box = vertical();
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        int caps = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS;
+        String[] hints = {"Nom", "Téléphone", "Adresse", "Codes : portail, immeuble, interphone, étage", "Note"};
+        int[] types = {caps, InputType.TYPE_CLASS_PHONE, caps | InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES};
+        EditText[] fields = new EditText[hints.length];
+        for (int i = 0; i < hints.length; i++) {
+            fields[i] = input(hints[i]);
+            fields[i].setInputType(types[i]);
+            if (client != null) fields[i].setText(client.optString(ClientBook.FIELDS[i]));
+            box.addView(fields[i]);
+        }
+        box.addView(text("Ces infos restent sur ce téléphone. Demande l'accord du client avant de les noter.", 12, MUTED, false));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(client == null ? "Nouveau client" : "Modifier le client")
+                .setView(scroll)
+                .setPositiveButton("Enregistrer", null)
+                .setNegativeButton("Annuler", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (fields[0].getText().toString().trim().isEmpty()) { fields[0].setError("Obligatoire"); return; }
+            try {
+                JSONObject values = new JSONObject();
+                if (client != null) values.put("id", client.optString("id"));
+                for (int i = 0; i < fields.length; i++) values.put(ClientBook.FIELDS[i], fields[i].getText().toString());
+                JSONObject saved = clients.save(values);
+                saveClients();
+                dialog.dismiss();
+                if (onSaved != null) onSaved.done(saved);
+                else clientDetail(saved.optString("id"));
+            } catch (Exception e) { toast(e.getMessage()); }
+        }));
+        dialog.show();
+    }
+
+    private void clientDetail(String id) {
+        JSONObject c = clients.find(id);
+        if (c == null) return;
+        LinearLayout box = vertical();
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        if (!c.optString("phone").isEmpty()) box.addView(text("📞 " + c.optString("phone"), 15, TEXT, false));
+        String info = clientInfo(c);
+        if (!info.isEmpty()) box.addView(text(info, 15, TEXT, false));
+        space(box, 10);
+
+        LinearLayout actions = horizontal();
+        if (!c.optString("phone").isEmpty()) {
+            Button call = bigButton("📞 Appeler", CARD_2, TEXT);
+            call.setOnClickListener(v -> open(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", c.optString("phone"), null)), "Aucune appli de téléphone"));
+            actions.addView(call, weight());
+        }
+        if (!c.optString("address").isEmpty()) {
+            if (actions.getChildCount() > 0) actions.addView(gap());
+            Button go = bigButton("🗺 Itinéraire", CARD_2, TEXT);
+            go.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(c.optString("address")))), "Aucune appli de cartes"));
+            actions.addView(go, weight());
+        }
+        box.addView(actions);
+        space(box, 8);
+        Button contact = bigButton("👤  Enregistrer dans mes contacts", PRIMARY, ON_PRIMARY);
+        contact.setOnClickListener(v -> addToContacts(c));
+        box.addView(contact, matchWrap());
+        space(box, 12);
+
+        JSONArray visits = c.optJSONArray("visits");
+        LinearLayout row = horizontal();
+        row.addView(stat(String.valueOf(visits.length()), "livraisons"), weight());
+        row.addView(gap());
+        row.addView(stat(euros(ClientBook.tips(c)), "pourboires"), weight());
+        box.addView(row);
+        for (int i = visits.length() - 1; i >= 0; i--) {
+            JSONObject visit = visits.optJSONObject(i);
+            double tip = visit.optDouble("tip", 0);
+            box.addView(text(visitDate(visit) + "   " + (tip > 0 ? euros(tip) : "sans pourboire"), 14, tip > 0 ? SUCCESS : MUTED, false));
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this).setTitle(c.optString("name")).setView(scroll)
+                .setPositiveButton("Fermer", null)
+                .setNeutralButton("Supprimer", (d, w) -> new AlertDialog.Builder(this)
+                        .setTitle("Supprimer " + c.optString("name") + " ?")
+                        .setMessage("Ses infos et son historique seront effacés de l'appli. Un contact déjà enregistré dans le téléphone n'est pas touché.")
+                        .setPositiveButton("Supprimer", (d2, w2) -> { clients.remove(id); saveClients(); })
+                        .setNegativeButton("Annuler", null).show())
+                .setNegativeButton("Modifier", (d, w) -> editClient(c, null))
+                .show();
+    }
+
+    private static String visitDate(JSONObject visit) {
+        OffsetDateTime t = parseDateTime(visit.optString("time"));
+        return t == null ? "—" : t.atZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", FR));
+    }
+
+    /** Ouvre la fiche « nouveau contact » préremplie : aucune permission d'accès aux contacts. */
+    private void addToContacts(JSONObject c) {
+        LinearLayout box = vertical();
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(text("Le nom, le téléphone et l'adresse seront préremplis. Il te restera à valider dans l'appli Contacts.", 14, TEXT, false));
+        CheckBox extra = new CheckBox(this);
+        extra.setText("Ajouter aussi les codes et les pourboires dans la note du contact");
+        box.addView(extra);
+        box.addView(text("Cette note peut être synchronisée avec ton compte Google ou Samsung et lue par les applis qui accèdent à tes contacts. Elle ne se met pas à jour toute seule.", 12, MUTED, false));
+        new AlertDialog.Builder(this).setTitle("Enregistrer le contact").setView(box)
+                .setPositiveButton("Continuer", (d, w) -> {
+                    Intent i = new Intent(Intent.ACTION_INSERT);
+                    i.setType(ContactsContract.RawContacts.CONTENT_TYPE);
+                    i.putExtra(ContactsContract.Intents.Insert.NAME, c.optString("name"));
+                    i.putExtra(ContactsContract.Intents.Insert.PHONE, c.optString("phone"));
+                    i.putExtra(ContactsContract.Intents.Insert.POSTAL, c.optString("address"));
+                    if (extra.isChecked()) i.putExtra(ContactsContract.Intents.Insert.NOTES, contactNote(c));
+                    i.putExtra("finishActivityOnSaveCompleted", true);
+                    open(i, "Aucune appli de contacts");
+                })
+                .setNegativeButton("Annuler", null).show();
+    }
+
+    private static String contactNote(JSONObject c) {
+        StringBuilder sb = new StringBuilder();
+        if (!c.optString("codes").isEmpty()) sb.append("Codes : ").append(c.optString("codes")).append('\n');
+        if (!c.optString("note").isEmpty()) sb.append(c.optString("note")).append('\n');
+        JSONArray visits = c.optJSONArray("visits");
+        if (visits.length() > 0) {
+            sb.append("Pourboires : ").append(euros(ClientBook.tips(c))).append(" en ").append(visits.length()).append(" livraison(s)\n");
+            // Les 20 dernières suffisent : la note d'un contact doit rester courte.
+            for (int i = visits.length() - 1; i >= Math.max(0, visits.length() - 20); i--) {
+                JSONObject visit = visits.optJSONObject(i);
+                sb.append(visitDate(visit)).append(" : ").append(euros(visit.optDouble("tip", 0))).append('\n');
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private void open(Intent i, String error) {
+        try { startActivity(i); } catch (Exception e) { toast(error); }
+    }
+
+    private void document(String action, int request) {
+        Intent i = new Intent(action);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(request == REQ_BACKUP ? "application/json" : "*/*");
+        if (request == REQ_BACKUP) i.putExtra(Intent.EXTRA_TITLE, "ma-tournee-clients-" + LocalDate.now() + ".json");
+        try { startActivityForResult(i, request); } catch (Exception e) { toast("Aucune appli de fichiers"); }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent intent) {
+        super.onActivityResult(request, result, intent);
+        if (result != RESULT_OK || intent == null || intent.getData() == null) return;
+        try {
+            if (request == REQ_BACKUP) {
+                try (OutputStream os = getContentResolver().openOutputStream(intent.getData(), "wt")) {
+                    os.write(clients.toJson().getBytes(StandardCharsets.UTF_8));
+                }
+                toast(clients.size() + " client(s) sauvegardé(s)");
+            } else if (request == REQ_RESTORE) {
+                int added = clients.merge(ClientBook.parse(read(getContentResolver().openInputStream(intent.getData()))));
+                saveClients();
+                toast(added + " client(s) ajouté(s)");
+            }
+        } catch (Exception e) {
+            toast(request == REQ_BACKUP ? "Sauvegarde impossible" : "Ce fichier n'est pas une sauvegarde de clients");
+        }
     }
 
     // ------------------------------------------------------------------ réglages

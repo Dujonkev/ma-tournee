@@ -253,6 +253,7 @@ class TourManager:
             "current": _trip_view(s.current, now) if s.current else None,
             "today": _totals_view(s.today),
             "week": _totals_view(s.this_week),
+            "month": _totals_view(s.this_month),
             "consumption_wh_km": self.consumption_wh_km,
             "history": history,
             "history_total": len(s.history),
@@ -268,7 +269,14 @@ class TourManager:
 
 def _trip_view(trip: Trip, now: datetime) -> dict[str, Any]:
     data = asdict(trip)
-    for key in ("today_distance_m", "today_seconds", "week_distance_m", "week_seconds"):
+    for key in (
+        "today_distance_m",
+        "today_seconds",
+        "week_distance_m",
+        "week_seconds",
+        "month_distance_m",
+        "month_seconds",
+    ):
         data.pop(key, None)
     data["distance_km"] = round(trip.distance_m / 1000, 2)
     data["duration_min"] = round(trip.duration_s(now) / 60, 1)

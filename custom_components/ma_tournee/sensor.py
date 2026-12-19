@@ -1,4 +1,4 @@
-"""Capteurs de Ma tournée : aujourd'hui, cette semaine, dernière tournée."""
+"""Capteurs de Ma tournée : aujourd'hui, semaine, mois, dernière tournée."""
 
 from __future__ import annotations
 
@@ -110,6 +110,38 @@ SENSORS: tuple[TourSensorDescription, ...] = (
         value_fn=lambda m: round(m.tracker.state.this_week.tips, 2),
     ),
     TourSensorDescription(
+        key="distance_mois",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        value_fn=lambda m: _km(m.tracker.state.this_month.distance_m),
+    ),
+    TourSensorDescription(
+        key="temps_dehors_mois",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        value_fn=lambda m: round(m.tracker.state.this_month.seconds / 3600, 2),
+    ),
+    TourSensorDescription(
+        key="arrets_mois",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda m: m.tracker.state.this_month.stops,
+    ),
+    TourSensorDescription(
+        key="tournees_mois",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda m: m.tracker.state.this_month.trips,
+    ),
+    TourSensorDescription(
+        key="pourboires_mois",
+        device_class=SensorDeviceClass.MONETARY,
+        suggested_display_precision=2,
+        value_fn=lambda m: round(m.tracker.state.this_month.tips, 2),
+    ),
+    TourSensorDescription(
         key="derniere_tournee_distance",
         device_class=SensorDeviceClass.DISTANCE,
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
@@ -149,6 +181,14 @@ COMMUTE_SENSORS: tuple[TourSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=1,
         value_fn=lambda m: _km(m.tracker.state.this_week.commute_distance_m),
+    ),
+    TourSensorDescription(
+        key="trajet_distance_mois",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+        value_fn=lambda m: _km(m.tracker.state.this_month.commute_distance_m),
     ),
 )
 

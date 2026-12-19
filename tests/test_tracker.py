@@ -1,6 +1,7 @@
 """Logique de tournée, sans Home Assistant."""
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from custom_components.ma_tournee.tracker import TourState, TourTracker, haversine_m
 
@@ -232,3 +233,79 @@ def test_old_saved_state_without_new_fields_loads():
     state = TourState.from_dict(old)
     assert state.last_fix_time is None
     assert state.current.start_lat is None
+
+
+def _way_home(start_local):
+    """Retour direct travail → maison, positions en UTC comme dans Home Assistant."""
+    t = TourTracker(has_work=True)
+    for minutes, place, lat, lon in (
+        (0, "work", *WORK),
+        (2, "away", 43.57, 6.99),
+        (6, "away", 43.555, 6.98),
+        (9, "home", *HOME),
+    ):
+        now = start_local + timedelta(minutes=minutes)
+        t.roll_periods(now)
+        t.update(now.astimezone(UTC), place, lat, lon)
+    return t
+
+
+def test_way_home_after_midnight_is_not_a_tour():
+    paris = ZoneInfo("Europe/Paris")
+    for start in (
+        datetime(2026, 12, 19, 22, 20, tzinfo=paris),
+        datetime(2026, 12, 19, 0, 20, tzinfo=paris),  # encore la veille en UTC
+        datetime(2027, 1, 1, 0, 20, tzinfo=paris),  # encore le mois d'avant en UTC
+        datetime(2026, 7, 14, 1, 30, tzinfo=paris),  # heure d'été : UTC+2
+    ):
+        t = _way_home(start)
+        for totals in (t.state.today, t.state.this_week, t.state.this_month):
+            assert totals.trips == 0, start
+            assert totals.distance_m == 0
+            assert totals.commute_distance_m > 0
+
+
+def test_month_totals_reset_on_first_day():
+    t = TourTracker()
+    start = datetime(2026, 12, 31, 18, 0, tzinfo=UTC)
+    t.roll_periods(start)
+    t.add_delivery(start, *HOME, tip=3)
+    t.end_manual(start + timedelta(minutes=10))
+    assert (t.state.this_month.trips, t.state.this_month.stops, t.state.this_month.tips) == (1, 1, 3)
+    t.roll_periods(start + timedelta(hours=3))
+    assert t.state.this_month.tips == 3
+    t.roll_periods(start + timedelta(days=1))
+    assert t.state.this_month.trips == 0
+    # Le 1er janvier 2027 est un vendredi : la semaine, elle, continue.
+    assert t.state.this_week.trips == 1
+
+
+def test_month_is_rebuilt_from_history_after_update():
+    t = TourTracker()
+    for day in (datetime(2026, 11, 30, 18, 0, tzinfo=UTC), T0):
+        t.roll_periods(day)
+        t.add_delivery(day, *HOME, tip=2)
+        t.end_manual(day + timedelta(minutes=30))
+    old = t.state.to_dict()
+    del old["month"], old["this_month"]
+    for trip in old["history"]:
+        del trip["month_distance_m"], trip["month_seconds"]
+    restored = TourTracker(TourState.from_dict(old))
+    restored.roll_periods(T0 + timedelta(hours=1))
+    month = restored.state.this_month
+    assert (month.trips, month.stops, month.tips, month.seconds) == (1, 1, 2, 1800)
+    restored.roll_periods(T0 + timedelta(hours=2))
+    assert restored.state.this_month.trips == 1  # une seule reconstitution
+
+
+def test_month_rebuild_includes_running_tour_once():
+    t = TourTracker()
+    t.roll_periods(T0)
+    t.start_manual(T0, *HOME)
+    t.tick(T0 + timedelta(minutes=10))
+    old = t.state.to_dict()
+    del old["month"], old["this_month"]
+    restored = TourTracker(TourState.from_dict(old))
+    restored.roll_periods(T0 + timedelta(minutes=15))
+    restored.tick(T0 + timedelta(minutes=15))
+    assert restored.state.this_month.seconds == 15 * 60

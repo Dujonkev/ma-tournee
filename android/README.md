@@ -5,11 +5,19 @@ Petite application Android (Java, sans dépendance externe) pour piloter l'inté
 - **démarrer** et **terminer** une tournée ;
 - **ajouter un arrêt** avec la position GPS du téléphone : type (livraison, retrait, pause, autre), nom ou n° de commande, note, pourboire ;
 - tournée en cours : chrono, km, arrêts, pourboires, liste des arrêts ;
-- totaux du jour et de la semaine ;
+- totaux du jour, de la semaine et du mois (Ma tournée 1.5.0 ou plus) ;
+- **carnet de clients** : nom, téléphone, adresse, codes d'immeuble, note, livraisons et pourboires ; appel, itinéraire et ajout aux contacts du téléphone ;
 - **historique** jour par jour, détail de chaque tournée et emplacement de chaque arrêt sur la carte ;
 - **export CSV** de toutes les tournées et de tous les arrêts (partage vers Drive, mail…).
 
 Elle utilise l'API REST de Home Assistant avec un jeton d'accès longue durée et nécessite Ma tournée **1.3.0 ou plus**.
+
+## Carnet de clients et vie privée
+
+- Le carnet reste dans l'appli : téléphone, adresse, codes et historique ne sont **jamais envoyés à Home Assistant**. Seul le nom choisi pour un arrêt l'est, comme un nom tapé à la main.
+- « Enregistrer dans mes contacts » ouvre la fiche préremplie de l'appli Contacts, sans demander l'accès aux contacts. Les codes et les pourboires n'y sont ajoutés que si la case est cochée : la note d'un contact peut être synchronisée et lue par d'autres applis.
+- Désinstaller l'appli efface le carnet : utilisez **Sauvegarder** et **Restaurer**. Le fichier n'est pas chiffré.
+- Ce sont des données personnelles : prévenez les clients, ne notez que l'utile et supprimez une fiche sur demande.
 
 ## Installation
 

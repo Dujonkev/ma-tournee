@@ -95,6 +95,24 @@
       },
       "trajet_distance_semaine": {
         "name": "Commute distance this week"
+      },
+      "distance_mois": {
+        "name": "Distance this month"
+      },
+      "temps_dehors_mois": {
+        "name": "Time out this month"
+      },
+      "arrets_mois": {
+        "name": "Stops this month"
+      },
+      "tournees_mois": {
+        "name": "Tours this month"
+      },
+      "pourboires_mois": {
+        "name": "Tips this month"
+      },
+      "trajet_distance_mois": {
+        "name": "Commute distance this month"
       }
     }
   },
@@ -167,7 +185,7 @@
     },
     "get_tours": {
       "name": "Get tours",
-      "description": "Returns the current tour, today's and this week's totals, and the history of tours with their stops.",
+      "description": "Returns the current tour, today's, this week's and this month's totals, and the history of tours with their stops.",
       "fields": {
         "config_entry_id": {
           "name": "Tour",

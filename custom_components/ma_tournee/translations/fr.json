@@ -95,6 +95,24 @@
       },
       "trajet_distance_semaine": {
         "name": "Trajet maison ↔ travail cette semaine"
+      },
+      "distance_mois": {
+        "name": "Distance ce mois-ci"
+      },
+      "temps_dehors_mois": {
+        "name": "Temps dehors ce mois-ci"
+      },
+      "arrets_mois": {
+        "name": "Arrêts ce mois-ci"
+      },
+      "tournees_mois": {
+        "name": "Tournées ce mois-ci"
+      },
+      "pourboires_mois": {
+        "name": "Pourboires ce mois-ci"
+      },
+      "trajet_distance_mois": {
+        "name": "Trajet maison ↔ travail ce mois-ci"
       }
     }
   },
@@ -167,7 +185,7 @@
     },
     "get_tours": {
       "name": "Obtenir les tournées",
-      "description": "Renvoie la tournée en cours, les totaux du jour et de la semaine, et l'historique des tournées avec leurs arrêts.",
+      "description": "Renvoie la tournée en cours, les totaux du jour, de la semaine et du mois, et l'historique des tournées avec leurs arrêts.",
       "fields": {
         "config_entry_id": {
           "name": "Tournée",

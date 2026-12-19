@@ -79,13 +79,14 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 | `sensor` **Arrêts aujourd'hui** | Arrêts de plus de 3 min (≈ livraisons) |
 | `sensor` **Tournées aujourd'hui** | Nombre de départs |
 | `sensor` **Énergie estimée aujourd'hui** | kWh à recharger (tous les km × consommation réglée) |
-| `sensor` **Trajet maison ↔ travail aujourd'hui** / **cette semaine** | Km de trajet, à part des tournées |
+| `sensor` **Trajet maison ↔ travail aujourd'hui** / **cette semaine** / **ce mois-ci** | Km de trajet, à part des tournées |
 | `sensor` **Temps de trajet aujourd'hui** | Minutes de trajet maison ↔ travail |
 | `sensor` **Distance cette semaine** / **Temps dehors cette semaine** | Cumul du lundi au dimanche |
-| `sensor` **Pourboires aujourd'hui** / **cette semaine** | Total des pourboires saisis avec les arrêts (appli Android ou `ma_tournee.add_stop`), dans la devise de Home Assistant |
+| `sensor` **Distance**, **Temps dehors**, **Arrêts** et **Tournées ce mois-ci** | Cumul depuis le 1er du mois |
+| `sensor` **Pourboires aujourd'hui** / **cette semaine** / **ce mois-ci** | Total des pourboires saisis avec les arrêts (appli Android ou `ma_tournee.add_stop`), dans la devise de Home Assistant |
 | `sensor` **Dernière tournée : distance** / **durée** | Avec heure de départ, de retour et nombre d'arrêts |
 
-Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette semaine » le lundi. Les statistiques de Home Assistant gardent l'historique jour par jour : idéal pour un graphique « km par jour ».
+Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette semaine » le lundi et ceux « ce mois-ci » le 1er. Les statistiques de Home Assistant gardent l'historique jour par jour : idéal pour un graphique « km par jour ».
 
 ## ⚙️ Réglages
 
@@ -104,7 +105,8 @@ L'appli **Ma tournée** pour Android pilote l'intégration depuis le téléphone
 
 - **Démarrer** et **terminer** une tournée d'un bouton (une tournée démarrée à la main ne se termine qu'à la main, même en repassant au travail) ;
 - **Ajouter un arrêt** avec la **position du téléphone** et tes infos : type (livraison, retrait, pause…), nom ou n° de commande, note (étage, code…), pourboire ;
-- voir la tournée en cours (chrono, km, arrêts, pourboires) et les totaux du jour et de la semaine ;
+- voir la tournée en cours (chrono, km, arrêts, pourboires) et les totaux du jour, de la semaine et du mois ;
+- tenir un **carnet de clients** gardé sur le téléphone (nom, numéro, adresse, codes, pourboires) et les ajouter à tes contacts ;
 - **historique** de toutes les tournées, jour par jour, avec le détail de chaque arrêt et son emplacement sur la carte ;
 - **export CSV** de toutes les données (tournées et arrêts).
 
@@ -119,7 +121,7 @@ Les mêmes fonctions existent en **actions** Home Assistant, pour un script, un 
 | `ma_tournee.start_tour` | Démarre une tournée (position facultative) |
 | `ma_tournee.end_tour` | Termine la tournée en cours et la range dans l'historique |
 | `ma_tournee.add_stop` | Ajoute un arrêt : `latitude`, `longitude`, `gps_accuracy`, `name`, `note`, `tip`, `kind` (tous facultatifs ; sans position, celle du traceur). Démarre une tournée s'il n'y en a pas |
-| `ma_tournee.get_tours` | Renvoie la tournée en cours, les totaux du jour et de la semaine (km, minutes, arrêts, tournées, pourboires) et l'historique (`limit`, 50 par défaut, 500 au plus) |
+| `ma_tournee.get_tours` | Renvoie la tournée en cours, les totaux du jour, de la semaine et du mois (km, minutes, arrêts, tournées, pourboires) et l'historique (`limit`, 50 par défaut, 500 au plus) |
 
 ```yaml
 # Bouton « livraison faite » sur un tableau de bord
