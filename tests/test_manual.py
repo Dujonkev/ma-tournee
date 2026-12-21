@@ -2,8 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.ma_tournee.const import MAX_HISTORY
-from custom_components.ma_tournee.tracker import TourState, TourTracker
+from custom_components.ma_tournee.tracker import TourError, TourState, TourTracker
 
 T0 = datetime(2026, 12, 10, 18, 0, tzinfo=UTC)
 HOME = (43.5482, 6.9727)
@@ -123,3 +125,89 @@ def test_tips_are_summed_for_today_and_week():
     # Les pourboires survivent à un redémarrage (sauvegarde / rechargement).
     restored = TourState.from_dict(t.state.to_dict())
     assert restored.this_week.tips == 5.5
+
+
+def test_end_manual_counts_final_gps_leg_and_start_clears_hold_auto():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.start_manual(T0, *HOME)
+    far = _north(*HOME, 1500)
+    # Fin manuelle avec coordonnées courantes : le dernier tronçon est compté.
+    trip = t.end_manual(T0 + timedelta(minutes=5), "away", *far)
+    assert trip is not None
+    assert 1450 < trip.distance_m < 1550
+    assert t.state.hold_auto is True
+
+    # Un nouveau démarrage manuel lève hold_auto immédiatement.
+    assert t.start_manual(T0 + timedelta(minutes=6), *far)
+    assert t.state.hold_auto is False
+
+
+def test_edit_and_delete_stop_updates_totals():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.add_delivery(T0, *_north(*HOME, 500), name="Cde 1", tip=2.0, kind="Livraison")
+    t.add_delivery(T0 + timedelta(minutes=5), *_north(*HOME, 1000), name="Cde 2", tip=3.0)
+    assert t.state.today.tips == 5.0
+    assert t.state.today.stops == 2
+
+    edited = t.edit_stop(0, name="Cde 1 bis", note="Code 99", tip=4.5)
+    assert edited["name"] == "Cde 1 bis"
+    assert edited["note"] == "Code 99"
+    assert t.state.today.tips == 7.5
+    assert t.state.this_week.tips == 7.5
+    assert t.state.this_month.tips == 7.5
+
+    removed = t.delete_stop(1)
+    assert removed["name"] == "Cde 2"
+    assert t.state.today.tips == 4.5
+    assert t.state.today.stops == 1
+    assert t.state.current.stops == 1
+
+    # Édition d'une tournée terminée dans l'historique (tour_index=0).
+    t.end_manual(T0 + timedelta(minutes=12), "home", *HOME)
+    t.edit_stop(0, tour_index=0, tip=1.5)
+    assert t.state.today.tips == 1.5
+    assert t.state.last.deliveries[0]["tip"] == 1.5
+
+    with pytest.raises(TourError):
+        t.edit_stop(99, tour_index=0, note="nope")
+
+
+def test_delete_tour_and_reclassify_last_tour():
+    t = TourTracker(stop_minutes=3, has_work=True)
+    t.roll_periods(T0)
+    # Tournée 1
+    t.start_manual(T0, *WORK)
+    t.update(T0 + timedelta(minutes=5), "away", *_north(*WORK, 2000))
+    t.add_delivery(T0 + timedelta(minutes=6), *_north(*WORK, 2000), tip=5.0)
+    t.end_manual(T0 + timedelta(minutes=10), "work", *WORK)
+
+    # Tournée 2 (qui sera reclassée en trajet)
+    t.start_manual(T0 + timedelta(minutes=20), *WORK)
+    t.update(T0 + timedelta(minutes=25), "away", *_north(*WORK, -2000))
+    t.end_manual(T0 + timedelta(minutes=30), "home", *HOME)
+
+    assert t.state.today.trips == 2
+    assert len(t.state.history) == 2
+
+    t.reclassify_last_tour()
+    assert len(t.state.history) == 1
+    assert t.state.today.trips == 1
+    assert t.state.today.commute_distance_m > 1900
+    assert t.state.today.commute_seconds == 600
+    assert t.state.last is not None
+    assert t.state.last.start == T0.isoformat()
+
+    # Suppression de la dernière tournée restante.
+    t.delete_tour(0)
+    assert len(t.state.history) == 0
+    assert t.state.last is None
+    assert t.state.today.trips == 0
+    assert t.state.today.stops == 0
+    assert t.state.today.tips == 0
+
+    with pytest.raises(TourError):
+        t.delete_tour(0)
+    with pytest.raises(TourError):
+        t.reclassify_last_tour()

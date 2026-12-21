@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from . import TourConfigEntry
+from . import TourConfigEntry, TourManager
 
 # Les coordonnées permettent de retrouver le domicile et le lieu de travail.
 TO_REDACT = {
@@ -19,6 +19,7 @@ TO_REDACT = {
     "start_lon",
     "latitude",
     "longitude",
+    "track",
     # Infos perso saisies pour un arrêt (client, code de porte…).
     "name",
     "note",
@@ -49,7 +50,7 @@ async def async_get_config_entry_diagnostics(
     }
 
 
-def _state(manager) -> dict[str, Any]:
+def _state(manager: TourManager) -> dict[str, Any]:
     """État sans positions ni infos perso ; l'historique est seulement compté."""
     data = manager.tracker.state.to_dict()
     history = data.pop("history", [])

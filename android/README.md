@@ -6,11 +6,12 @@ Petite application Android (Java, sans dépendance externe) pour piloter l'inté
 - **ajouter un arrêt** avec la position GPS du téléphone : type (livraison, retrait, pause, autre), nom ou n° de commande, note, pourboire ;
 - tournée en cours : chrono, km, arrêts, pourboires, liste des arrêts ;
 - totaux du jour, de la semaine et du mois (Ma tournée 1.5.0 ou plus) ;
-- **carnet de clients** : nom, téléphone, adresse, codes d'immeuble, note, livraisons et pourboires ; appel, itinéraire et ajout aux contacts du téléphone ;
+- **carnet de clients** chiffré localement (Android Keystore AES-GCM) : nom, téléphone, adresse, codes d'immeuble, note, livraisons et pourboires ; appel, itinéraire et ajout aux contacts du téléphone ;
+- **file d'attente hors ligne** : si le réseau coupe, les actions `start_tour`, `add_stop` et `end_tour` sont enregistrées localement (chiffrées) et synchronisées automatiquement au retour de la connexion ;
 - **historique** jour par jour, détail de chaque tournée et emplacement de chaque arrêt sur la carte ;
-- **export CSV** de toutes les tournées et de tous les arrêts (partage vers Drive, mail…).
+- **export CSV** enregistré directement dans un fichier via le sélecteur Android (avec protection contre l'injection de formules).
 
-Elle utilise l'API REST de Home Assistant avec un jeton d'accès longue durée et nécessite Ma tournée **1.3.0 ou plus**.
+Elle utilise l'API REST **HTTPS** de Home Assistant avec un jeton d'accès longue durée (chiffré au repos via Android Keystore) et nécessite Ma tournée **1.3.0 ou plus**.
 
 ## Carnet de clients et vie privée
 

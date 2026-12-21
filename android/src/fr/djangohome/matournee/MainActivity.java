@@ -12,6 +12,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -78,15 +80,26 @@ public class MainActivity extends Activity {
     private static final int ERROR = Color.parseColor("#EF5350");
     private static final int SUCCESS = Color.parseColor("#4CAF50");
 
-    private static final String DEFAULT_URL = "https://home.django-home.fr";
+    private static final String DEFAULT_URL = "";
+    private static final String URL_HINT = "https://homeassistant.local:8123";
     private static final String DOMAIN = "ma_tournee";
     private static final int REQ_LOCATION = 42;
     private static final int REQ_BACKUP = 43;
     private static final int REQ_RESTORE = 44;
+    private static final int REQ_EXPORT_CSV = 45;
     private static final long REFRESH_MS = 30_000;
     private static final int HISTORY_LIMIT = 500;
     private static final Locale FR = Locale.FRANCE;
     private static final String[] KINDS = {"Livraison", "Retrait", "Pause", "Autre"};
+
+    private static final class HttpException extends Exception {
+        final int code;
+
+        HttpException(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -100,9 +113,19 @@ public class MainActivity extends Activity {
     private ClientBook clients = new ClientBook();
     private String clientQuery = "";
     private String lastSignature = "";
+    private String pendingCsvExport;
     private boolean busy = false;
     private boolean resumed = false;
     private Runnable pendingLocationAction;
+
+    // Suivi de la demande de localisation en cours pour annulation propre dans onPause/onDestroy.
+    private Runnable activeLocationFallback;
+    private CancellationSignal activeLocationCancel;
+    private LocationListener activeLocationListener;
+    private LocationManager activeLocationManager;
+
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     // ------------------------------------------------------------------ cycle de vie
 
@@ -126,7 +149,10 @@ public class MainActivity extends Activity {
         LinearLayout header = horizontal();
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(text("🛵 Ma tournée", 22, TEXT, true), weight());
-        header.addView(iconButton("⟳", v -> refresh(true)));
+        header.addView(iconButton("⟳", v -> {
+            flushOfflineQueue(false);
+            refresh(true);
+        }));
         header.addView(iconButton("⚙", v -> showSettings(false)));
         page.addView(header);
 
@@ -139,14 +165,18 @@ public class MainActivity extends Activity {
 
         loadClients();
         render(true);
-        if (token().isEmpty()) showSettings(true);
+        if (url().isEmpty() || token().isEmpty()) showSettings(true);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
-        if (!token().isEmpty()) refresh(false);
+        registerNetworkCallback();
+        if (!url().isEmpty() && !token().isEmpty()) {
+            flushOfflineQueue(false);
+            refresh(false);
+        }
         ui.postDelayed(autoRefresh, REFRESH_MS);
         ui.post(ticker);
     }
@@ -157,18 +187,60 @@ public class MainActivity extends Activity {
         resumed = false;
         ui.removeCallbacks(autoRefresh);
         ui.removeCallbacks(ticker);
+        cancelLocationRequest();
+        unregisterNetworkCallback();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        cancelLocationRequest();
+        unregisterNetworkCallback();
         io.shutdownNow();
+    }
+
+    private boolean canShowUi() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    private void safeShow(AlertDialog dialog) {
+        if (canShowUi()) dialog.show();
+    }
+
+    private void registerNetworkCallback() {
+        try {
+            connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (connectivityManager == null || networkCallback != null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    ui.post(() -> {
+                        if (resumed && !url().isEmpty() && !token().isEmpty() && OfflineQueue.size(prefs) > 0) {
+                            flushOfflineQueue(true);
+                        }
+                    });
+                }
+            };
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        } catch (Exception ignored) { }
+    }
+
+    private void unregisterNetworkCallback() {
+        if (connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) { }
+            networkCallback = null;
+        }
     }
 
     private final Runnable autoRefresh = new Runnable() {
         @Override public void run() {
             if (!resumed) return;
-            if (!busy && !token().isEmpty()) refresh(false);
+            if (!busy && !url().isEmpty() && !token().isEmpty()) {
+                if (OfflineQueue.size(prefs) > 0) flushOfflineQueue(false);
+                refresh(false);
+            }
             ui.postDelayed(this, REFRESH_MS);
         }
     };
@@ -190,12 +262,16 @@ public class MainActivity extends Activity {
         return u;
     }
 
-    private String token() { return prefs.getString("token", "").trim(); }
+    private String token() { return SecureStore.getString(prefs, "token").trim(); }
 
     private String entryId() { return prefs.getString("entry_id", "").trim(); }
 
     private String http(String method, String path, JSONObject body) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url() + path).openConnection();
+        String baseUrl = url();
+        if (baseUrl.isEmpty()) {
+            throw new HttpException(0, "Adresse de Home Assistant non configurée.");
+        }
+        HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(10_000);
         c.setReadTimeout(30_000);
@@ -211,14 +287,14 @@ public class MainActivity extends Activity {
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         String response = read(in);
         c.disconnect();
-        if (code == 401) throw new Exception("Jeton refusé par Home Assistant. Vérifie-le dans les réglages.");
+        if (code == 401) throw new HttpException(code, "Jeton refusé par Home Assistant. Vérifie-le dans les réglages.");
         if (code == 400 && response.contains("not found")) {
-            throw new Exception("Action introuvable : mets à jour l'intégration Ma tournée (1.3.0 ou plus).");
+            throw new HttpException(code, "Action introuvable : mets à jour l'intégration Ma tournée (1.3.0 ou plus).");
         }
         if (code >= 400) {
             String message = response;
             try { message = new JSONObject(response).optString("message", response); } catch (Exception ignored) { }
-            throw new Exception(message.isEmpty() ? "Erreur HTTP " + code : message);
+            throw new HttpException(code, message.isEmpty() ? "Erreur HTTP " + code : message);
         }
         return response;
     }
@@ -235,27 +311,82 @@ public class MainActivity extends Activity {
 
     /** Appelle une action ma_tournee et renvoie sa réponse (service_response). */
     private JSONObject action(String service, JSONObject body, boolean withResponse) throws Exception {
-        if (!entryId().isEmpty()) body.put("config_entry_id", entryId());
+        JSONObject payload = body == null ? new JSONObject() : new JSONObject(body.toString());
+        if (!entryId().isEmpty()) payload.put("config_entry_id", entryId());
         String path = "/api/services/" + DOMAIN + "/" + service + (withResponse ? "?return_response" : "");
-        String raw = http("POST", path, body);
+        String raw = http("POST", path, payload);
         if (!withResponse) return null;
         JSONObject r = new JSONObject(raw);
         return r.optJSONObject("service_response");
     }
 
+    private static boolean isTransientFailure(Exception e) {
+        if (e instanceof HttpException) {
+            int code = ((HttpException) e).code;
+            return code >= 500;
+        }
+        return true;
+    }
+
+    private void flushOfflineQueue(boolean refreshAfter) {
+        if (url().isEmpty() || token().isEmpty()) return;
+        io.execute(() -> {
+            int sentCount = 0;
+            while (true) {
+                JSONObject item = OfflineQueue.peek(prefs);
+                if (item == null) break;
+                String service = item.optString("service");
+                JSONObject body = item.optJSONObject("body");
+                try {
+                    action(service, body, false);
+                    OfflineQueue.pop(prefs);
+                    sentCount++;
+                } catch (Exception e) {
+                    if (!isTransientFailure(e) && (!(e instanceof HttpException) || ((HttpException) e).code != 401)) {
+                        // Action définitivement invalide : on l'écarte pour ne pas bloquer la file.
+                        OfflineQueue.pop(prefs);
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if (sentCount > 0) {
+                final int synced = sentCount;
+                ui.post(() -> {
+                    if (!canShowUi()) return;
+                    toast(synced + " action(s) hors ligne synchronisée(s)");
+                    if (refreshAfter) refresh(false);
+                });
+            }
+        });
+    }
+
     private void refresh(boolean manual) {
+        if (url().isEmpty() || token().isEmpty()) return;
         if (manual) setStatus("Actualisation…", MUTED);
         io.execute(() -> {
             try {
                 JSONObject body = new JSONObject().put("limit", HISTORY_LIMIT);
                 JSONObject got = action("get_tours", body, true);
+                int pending = OfflineQueue.size(prefs);
                 ui.post(() -> {
+                    if (!canShowUi()) return;
                     data = got;
-                    setStatus("À jour · " + ZonedDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")), MUTED);
+                    String status = "À jour · " + ZonedDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
+                    if (pending > 0) {
+                        setStatus(status + " · " + pending + " en attente", WARNING);
+                    } else {
+                        setStatus(status, MUTED);
+                    }
                     render(manual);
                 });
             } catch (Exception e) {
-                ui.post(() -> setStatus("Connexion impossible : " + e.getMessage(), ERROR));
+                int pending = OfflineQueue.size(prefs);
+                ui.post(() -> {
+                    if (!canShowUi()) return;
+                    String extra = pending > 0 ? " (" + pending + " action(s) en attente)" : "";
+                    setStatus("Connexion impossible : " + e.getMessage() + extra, pending > 0 ? WARNING : ERROR);
+                });
             }
         });
     }
@@ -272,16 +403,29 @@ public class MainActivity extends Activity {
                 action(service, body, false);
                 ui.post(() -> {
                     busy = false;
+                    if (!canShowUi()) return;
                     if (onSuccess != null) onSuccess.run();
                     toast(success);
                     refresh(false);
                 });
             } catch (Exception e) {
-                ui.post(() -> {
-                    busy = false;
-                    setStatus(e.getMessage(), ERROR);
-                    toast(e.getMessage());
-                });
+                if (OfflineQueue.isQueueable(service) && isTransientFailure(e)) {
+                    int queued = OfflineQueue.enqueue(prefs, service, body);
+                    ui.post(() -> {
+                        busy = false;
+                        if (!canShowUi()) return;
+                        if (onSuccess != null) onSuccess.run();
+                        setStatus("Hors ligne · " + queued + " action(s) en file d'attente", WARNING);
+                        toast("Hors ligne : action mise en file d'attente (" + queued + ")");
+                    });
+                } else {
+                    ui.post(() -> {
+                        busy = false;
+                        if (!canShowUi()) return;
+                        setStatus(e.getMessage(), ERROR);
+                        toast(e.getMessage());
+                    });
+                }
             }
         });
     }
@@ -302,12 +446,12 @@ public class MainActivity extends Activity {
         JSONObject cur = current();
         String summary = cur == null ? "" : "\n\n" + km(cur.optDouble("distance_km")) + " · "
                 + cur.optInt("stops") + " arrêt(s) · " + elapsed(cur.optString("start"));
-        new AlertDialog.Builder(this)
+        safeShow(new AlertDialog.Builder(this)
                 .setTitle("Terminer la tournée ?")
                 .setMessage("Elle sera rangée dans l'historique." + summary)
                 .setPositiveButton("Terminer", (d, w) -> send("end_tour", new JSONObject(), "■ Tournée terminée"))
                 .setNegativeButton("Annuler", null)
-                .show();
+                .create());
     }
 
     private void addStop() {
@@ -315,6 +459,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopDialog(Location loc) {
+        if (!canShowUi()) return;
         LinearLayout box = vertical();
         box.setPadding(dp(20), dp(8), dp(20), 0);
 
@@ -368,7 +513,7 @@ public class MainActivity extends Activity {
         note.setSingleLine(false);
         note.setMinLines(2);
         note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        EditText tip = input("Pourboire (€)");
+        EditText tip = input("Pourboire");
         tip.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         box.addView(name);
         box.addView(note);
@@ -411,7 +556,7 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) { toast(e.getMessage()); }
         }));
-        dialog.show();
+        safeShow(dialog);
     }
 
     // ------------------------------------------------------------------ affichage
@@ -648,7 +793,7 @@ public class MainActivity extends Activity {
         }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
-        new AlertDialog.Builder(this).setTitle("Tournée").setView(scroll).setPositiveButton("Fermer", null).show();
+        safeShow(new AlertDialog.Builder(this).setTitle("Tournée").setView(scroll).setPositiveButton("Fermer", null).create());
     }
 
     private View stopRow(JSONObject s, boolean divider) {
@@ -682,37 +827,52 @@ public class MainActivity extends Activity {
     }
 
     private void exportCsv(JSONArray history) {
-        StringBuilder csv = new StringBuilder();
-        csv.append("tournee;debut;fin;duree_min;distance_km;arrets;pourboires_eur;manuelle;arret_heure;arret_type;arret_nom;arret_note;arret_pourboire;latitude;longitude\n");
-        for (int i = history.length() - 1; i >= 0; i--) {
-            JSONObject t = history.optJSONObject(i);
-            String head = (history.length() - i) + ";" + t.optString("start") + ";" + t.optString("end") + ";"
-                    + t.optDouble("duration_min", 0) + ";" + t.optDouble("distance_km", 0) + ";" + t.optInt("stops") + ";"
-                    + t.optDouble("tips", 0) + ";" + (t.optBoolean("manual") ? "oui" : "non");
-            JSONArray stops = t.optJSONArray("deliveries");
-            if (stops == null || stops.length() == 0) {
-                csv.append(head).append(";;;;;;;\n");
-                continue;
+        final String snapshot = history.toString();
+        io.execute(() -> {
+            try {
+                JSONArray copy = new JSONArray(snapshot);
+                StringBuilder csv = new StringBuilder();
+                csv.append("tournee;debut;fin;duree_min;distance_km;arrets;pourboires;manuelle;arret_heure;arret_type;arret_nom;arret_note;arret_pourboire;latitude;longitude\n");
+                for (int i = copy.length() - 1; i >= 0; i--) {
+                    JSONObject t = copy.optJSONObject(i);
+                    String head = (copy.length() - i) + ";" + cell(t.optString("start")) + ";" + cell(t.optString("end")) + ";"
+                            + t.optDouble("duration_min", 0) + ";" + t.optDouble("distance_km", 0) + ";" + t.optInt("stops") + ";"
+                            + t.optDouble("tips", 0) + ";" + (t.optBoolean("manual") ? "oui" : "non");
+                    JSONArray stops = t.optJSONArray("deliveries");
+                    if (stops == null || stops.length() == 0) {
+                        csv.append(head).append(";;;;;;;\n");
+                        continue;
+                    }
+                    for (int j = 0; j < stops.length(); j++) {
+                        JSONObject s = stops.optJSONObject(j);
+                        csv.append(head).append(';').append(cell(s.optString("time"))).append(';').append(cell(s.optString("kind")))
+                           .append(';').append(cell(s.optString("name"))).append(';').append(cell(s.optString("note")))
+                           .append(';').append(s.has("tip") ? s.optDouble("tip") : "")
+                           .append(';').append(s.isNull("latitude") ? "" : s.optString("latitude"))
+                           .append(';').append(s.isNull("longitude") ? "" : s.optString("longitude")).append('\n');
+                    }
+                }
+                final String built = csv.toString();
+                ui.post(() -> {
+                    if (!canShowUi()) return;
+                    pendingCsvExport = built;
+                    document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT_CSV);
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    if (canShowUi()) toast("Export CSV impossible : " + e.getMessage());
+                });
             }
-            for (int j = 0; j < stops.length(); j++) {
-                JSONObject s = stops.optJSONObject(j);
-                csv.append(head).append(';').append(s.optString("time")).append(';').append(cell(s.optString("kind")))
-                   .append(';').append(cell(s.optString("name"))).append(';').append(cell(s.optString("note")))
-                   .append(';').append(s.has("tip") ? s.optDouble("tip") : "")
-                   .append(';').append(s.isNull("latitude") ? "" : s.optString("latitude"))
-                   .append(';').append(s.isNull("longitude") ? "" : s.optString("longitude")).append('\n');
-            }
-        }
-        Intent send = new Intent(Intent.ACTION_SEND);
-        send.setType("text/csv");
-        send.putExtra(Intent.EXTRA_SUBJECT, "Ma tournée – export " + LocalDate.now());
-        send.putExtra(Intent.EXTRA_TEXT, csv.toString());
-        startActivity(Intent.createChooser(send, "Exporter les tournées"));
+        });
     }
 
     private static String cell(String v) {
         if (v == null) return "";
+        boolean formulaLead = !v.isEmpty() && ("=+-@\t\r".indexOf(v.charAt(0)) >= 0);
         String s = v.replace("\r", " ").replace("\n", " ");
+        if (formulaLead || (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0)) {
+            s = "'" + s;
+        }
         return s.contains(";") || s.contains("\"") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
     }
 
@@ -721,17 +881,17 @@ public class MainActivity extends Activity {
     private interface ClientCallback { void done(JSONObject client); }
 
     private void loadClients() {
-        String saved = prefs.getString("clients", "");
+        String saved = SecureStore.getString(prefs, "clients");
         if (saved.isEmpty()) return;
         try { clients = ClientBook.parse(saved); } catch (Exception e) {
-            // Ne jamais écraser un carnet illisible : on en garde une copie.
-            prefs.edit().putString("clients_illisible", saved).apply();
+            // Ne jamais écraser un carnet illisible : on en garde une copie chiffrée.
+            try { SecureStore.putString(prefs, "clients_illisible", saved); } catch (Exception ignored) { }
             toast("Carnet de clients illisible : une copie est conservée");
         }
     }
 
     private void saveClients() {
-        try { prefs.edit().putString("clients", clients.toJson()).apply(); }
+        try { SecureStore.putString(prefs, "clients", clients.toJson()); }
         catch (Exception e) { toast("Clients non enregistrés : " + e.getMessage()); }
         if ("clients".equals(tab)) render(true);
     }
@@ -763,11 +923,11 @@ public class MainActivity extends Activity {
         space(12);
         LinearLayout row = horizontal();
         Button backup = bigButton("⇪  Sauvegarder", CARD_2, TEXT);
-        backup.setOnClickListener(v -> new AlertDialog.Builder(this)
+        backup.setOnClickListener(v -> safeShow(new AlertDialog.Builder(this)
                 .setTitle("Sauvegarder les clients ?")
-                .setMessage("Le fichier n'est pas chiffré : il contient les coordonnées et les codes d'immeuble. Range-le dans un endroit privé.")
+                .setMessage("Le fichier exporté n'est pas chiffré : il contient les coordonnées et les codes d'immeuble. Range-le dans un endroit privé.")
                 .setPositiveButton("Choisir où", (d, w) -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_BACKUP))
-                .setNegativeButton("Annuler", null).show());
+                .setNegativeButton("Annuler", null).create()));
         Button restore = bigButton("⇩  Restaurer", CARD_2, TEXT);
         restore.setOnClickListener(v -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_RESTORE));
         row.addView(backup, weight());
@@ -775,7 +935,7 @@ public class MainActivity extends Activity {
         row.addView(restore, weight());
         content.addView(row);
         space(8);
-        content.addView(text("Le carnet reste sur ce téléphone. Il est effacé si tu désinstalles l'appli : pense à le sauvegarder.", 12, MUTED, false));
+        content.addView(text("Le carnet reste chiffré sur ce téléphone. Il est effacé si tu désinstalles l'appli : pense à le sauvegarder.", 12, MUTED, false));
     }
 
     private void fillClients(LinearLayout list, ClientCallback onClick) {
@@ -832,7 +992,7 @@ public class MainActivity extends Activity {
         fillClients(list, chosen);
         onTextChange(search, q -> { clientQuery = q; fillClients(list, chosen); });
         dialog.setOnDismissListener(d -> clientQuery = "");
-        dialog.show();
+        safeShow(dialog);
     }
 
     private void editClient(JSONObject client, ClientCallback onSaved) {
@@ -850,7 +1010,7 @@ public class MainActivity extends Activity {
             if (client != null) fields[i].setText(client.optString(ClientBook.FIELDS[i]));
             box.addView(fields[i]);
         }
-        box.addView(text("Ces infos restent sur ce téléphone. Demande l'accord du client avant de les noter.", 12, MUTED, false));
+        box.addView(text("Ces infos restent chiffrées sur ce téléphone. Demande l'accord du client avant de les noter.", 12, MUTED, false));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -872,7 +1032,7 @@ public class MainActivity extends Activity {
                 else clientDetail(saved.optString("id"));
             } catch (Exception e) { toast(e.getMessage()); }
         }));
-        dialog.show();
+        safeShow(dialog);
     }
 
     private void clientDetail(String id) {
@@ -917,15 +1077,15 @@ public class MainActivity extends Activity {
         }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
-        new AlertDialog.Builder(this).setTitle(c.optString("name")).setView(scroll)
+        safeShow(new AlertDialog.Builder(this).setTitle(c.optString("name")).setView(scroll)
                 .setPositiveButton("Fermer", null)
-                .setNeutralButton("Supprimer", (d, w) -> new AlertDialog.Builder(this)
+                .setNeutralButton("Supprimer", (d, w) -> safeShow(new AlertDialog.Builder(this)
                         .setTitle("Supprimer " + c.optString("name") + " ?")
                         .setMessage("Ses infos et son historique seront effacés de l'appli. Un contact déjà enregistré dans le téléphone n'est pas touché.")
                         .setPositiveButton("Supprimer", (d2, w2) -> { clients.remove(id); saveClients(); })
-                        .setNegativeButton("Annuler", null).show())
+                        .setNegativeButton("Annuler", null).create()))
                 .setNegativeButton("Modifier", (d, w) -> editClient(c, null))
-                .show();
+                .create());
     }
 
     private static String visitDate(JSONObject visit) {
@@ -942,7 +1102,7 @@ public class MainActivity extends Activity {
         extra.setText("Ajouter aussi les codes et les pourboires dans la note du contact");
         box.addView(extra);
         box.addView(text("Cette note peut être synchronisée avec ton compte Google ou Samsung et lue par les applis qui accèdent à tes contacts. Elle ne se met pas à jour toute seule.", 12, MUTED, false));
-        new AlertDialog.Builder(this).setTitle("Enregistrer le contact").setView(box)
+        safeShow(new AlertDialog.Builder(this).setTitle("Enregistrer le contact").setView(box)
                 .setPositiveButton("Continuer", (d, w) -> {
                     Intent i = new Intent(Intent.ACTION_INSERT);
                     i.setType(ContactsContract.RawContacts.CONTENT_TYPE);
@@ -953,7 +1113,7 @@ public class MainActivity extends Activity {
                     i.putExtra("finishActivityOnSaveCompleted", true);
                     open(i, "Aucune appli de contacts");
                 })
-                .setNegativeButton("Annuler", null).show();
+                .setNegativeButton("Annuler", null).create());
     }
 
     private static String contactNote(JSONObject c) {
@@ -979,8 +1139,15 @@ public class MainActivity extends Activity {
     private void document(String action, int request) {
         Intent i = new Intent(action);
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType(request == REQ_BACKUP ? "application/json" : "*/*");
-        if (request == REQ_BACKUP) i.putExtra(Intent.EXTRA_TITLE, "ma-tournee-clients-" + LocalDate.now() + ".json");
+        if (request == REQ_BACKUP) {
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "ma-tournee-clients-" + LocalDate.now() + ".json");
+        } else if (request == REQ_EXPORT_CSV) {
+            i.setType("text/csv");
+            i.putExtra(Intent.EXTRA_TITLE, "ma-tournee-export-" + LocalDate.now() + ".csv");
+        } else {
+            i.setType("*/*");
+        }
         try { startActivityForResult(i, request); } catch (Exception e) { toast("Aucune appli de fichiers"); }
     }
 
@@ -988,19 +1155,49 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
         if (result != RESULT_OK || intent == null || intent.getData() == null) return;
-        try {
-            if (request == REQ_BACKUP) {
-                try (OutputStream os = getContentResolver().openOutputStream(intent.getData(), "wt")) {
-                    os.write(clients.toJson().getBytes(StandardCharsets.UTF_8));
+        final Uri uri = intent.getData();
+
+        if (request == REQ_BACKUP) {
+            final String payload;
+            final int count = clients.size();
+            try { payload = clients.toJson(); }
+            catch (Exception e) { toast("Sauvegarde impossible"); return; }
+            io.execute(() -> {
+                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os == null) throw new Exception("Flux introuvable");
+                    os.write(payload.getBytes(StandardCharsets.UTF_8));
+                    ui.post(() -> { if (canShowUi()) toast(count + " client(s) sauvegardé(s)"); });
+                } catch (Exception e) {
+                    ui.post(() -> { if (canShowUi()) toast("Sauvegarde impossible"); });
                 }
-                toast(clients.size() + " client(s) sauvegardé(s)");
-            } else if (request == REQ_RESTORE) {
-                int added = clients.merge(ClientBook.parse(read(getContentResolver().openInputStream(intent.getData()))));
-                saveClients();
-                toast(added + " client(s) ajouté(s)");
-            }
-        } catch (Exception e) {
-            toast(request == REQ_BACKUP ? "Sauvegarde impossible" : "Ce fichier n'est pas une sauvegarde de clients");
+            });
+        } else if (request == REQ_RESTORE) {
+            io.execute(() -> {
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    final ClientBook parsed = ClientBook.parse(read(is));
+                    ui.post(() -> {
+                        if (!canShowUi()) return;
+                        int added = clients.merge(parsed);
+                        saveClients();
+                        toast(added + " client(s) ajouté(s)");
+                    });
+                } catch (Exception e) {
+                    ui.post(() -> { if (canShowUi()) toast("Ce fichier n'est pas une sauvegarde de clients"); });
+                }
+            });
+        } else if (request == REQ_EXPORT_CSV) {
+            final String csv = pendingCsvExport;
+            pendingCsvExport = null;
+            if (csv == null) return;
+            io.execute(() -> {
+                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os == null) throw new Exception("Flux introuvable");
+                    os.write(csv.getBytes(StandardCharsets.UTF_8));
+                    ui.post(() -> { if (canShowUi()) toast("Export CSV enregistré"); });
+                } catch (Exception e) {
+                    ui.post(() -> { if (canShowUi()) toast("Export CSV impossible"); });
+                }
+            });
         }
     }
 
@@ -1010,12 +1207,12 @@ public class MainActivity extends Activity {
         LinearLayout box = vertical();
         box.setPadding(dp(20), dp(8), dp(20), 0);
         TextView help = new TextView(this);
-        help.setText("Adresse de ton Home Assistant et jeton d'accès longue durée.\n\n"
+        help.setText("Adresse HTTPS de ton Home Assistant et jeton d'accès longue durée.\n\n"
                 + "Pour créer le jeton : Home Assistant → ton profil (en bas à gauche) → onglet Sécurité → "
                 + "Jetons d'accès longue durée → Créer un jeton, puis copie-le ici.\n\n"
                 + "Identifiant d'entrée : seulement si tu as plusieurs « Ma tournée ».");
         help.setTextSize(13);
-        EditText urlField = input("https://…");
+        EditText urlField = input(URL_HINT);
         urlField.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         urlField.setText(prefs.getString("url", DEFAULT_URL));
         EditText tokenField = input("Jeton d'accès longue durée");
@@ -1037,22 +1234,50 @@ public class MainActivity extends Activity {
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String u = urlField.getText().toString().trim();
             String t = tokenField.getText().toString().trim();
-            if (!u.startsWith("http://") && !u.startsWith("https://")) { urlField.setError("Doit commencer par https://"); return; }
+            if (!u.startsWith("https://")) { urlField.setError("Doit commencer par https://"); return; }
             if (t.isEmpty()) { tokenField.setError("Obligatoire"); return; }
-            prefs.edit().putString("url", u).putString("token", t)
-                    .putString("entry_id", entryField.getText().toString().trim()).apply();
+            try {
+                SecureStore.putString(prefs, "token", t);
+                prefs.edit().putString("url", u)
+                        .putString("entry_id", entryField.getText().toString().trim()).apply();
+            } catch (Exception e) {
+                toast("Enregistrement impossible : " + e.getMessage());
+                return;
+            }
             dialog.dismiss();
             lastSignature = "";
+            flushOfflineQueue(false);
             refresh(true);
         }));
-        dialog.show();
+        safeShow(dialog);
     }
 
     // ------------------------------------------------------------------ localisation
 
     private interface LocationCallback { void done(Location location); }
 
+    private void cancelLocationRequest() {
+        boolean wasLocating = activeLocationFallback != null
+                || activeLocationCancel != null
+                || activeLocationListener != null;
+        if (activeLocationFallback != null) {
+            ui.removeCallbacks(activeLocationFallback);
+            activeLocationFallback = null;
+        }
+        if (activeLocationCancel != null) {
+            try { activeLocationCancel.cancel(); } catch (Exception ignored) { }
+            activeLocationCancel = null;
+        }
+        if (activeLocationListener != null && activeLocationManager != null) {
+            try { activeLocationManager.removeUpdates(activeLocationListener); } catch (Exception ignored) { }
+            activeLocationListener = null;
+        }
+        activeLocationManager = null;
+        if (wasLocating) busy = false;
+    }
+
     private void withLocation(LocationCallback cb) {
+        cancelLocationRequest();
         boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
         if (!fine && !coarse) {
@@ -1073,19 +1298,21 @@ public class MainActivity extends Activity {
         LocationListener[] listener = new LocationListener[1];
         Runnable fallback = () -> {
             if (delivered.getAndSet(true)) return;
-            cancel.cancel();
-            if (listener[0] != null) lm.removeUpdates(listener[0]);
-            busy = false;
+            cancelLocationRequest();
+            if (!canShowUi()) return;
             setStatus("", MUTED);
             cb.done(lastKnown(lm));
         };
+        activeLocationManager = lm;
+        activeLocationCancel = cancel;
+        activeLocationFallback = fallback;
         ui.postDelayed(fallback, 10_000);
         try {
             if (Build.VERSION.SDK_INT >= 30) {
                 lm.getCurrentLocation(provider, cancel, getMainExecutor(), loc -> {
                     if (delivered.getAndSet(true)) return;
-                    ui.removeCallbacks(fallback);
-                    busy = false;
+                    cancelLocationRequest();
+                    if (!canShowUi()) return;
                     setStatus("", MUTED);
                     cb.done(loc != null ? loc : lastKnown(lm));
                 });
@@ -1093,8 +1320,8 @@ public class MainActivity extends Activity {
                 listener[0] = new LocationListener() {
                     @Override public void onLocationChanged(Location loc) {
                         if (delivered.getAndSet(true)) return;
-                        ui.removeCallbacks(fallback);
-                        busy = false;
+                        cancelLocationRequest();
+                        if (!canShowUi()) return;
                         setStatus("", MUTED);
                         cb.done(loc);
                     }
@@ -1102,13 +1329,13 @@ public class MainActivity extends Activity {
                     @Override public void onProviderEnabled(String p) { }
                     @Override public void onProviderDisabled(String p) { }
                 };
+                activeLocationListener = listener[0];
                 lm.requestSingleUpdate(provider, listener[0], Looper.getMainLooper());
             }
         } catch (SecurityException e) {
-            ui.removeCallbacks(fallback);
             delivered.set(true);
-            busy = false;
-            cb.done(null);
+            cancelLocationRequest();
+            if (canShowUi()) cb.done(null);
         }
     }
 

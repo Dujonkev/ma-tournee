@@ -1,9 +1,21 @@
 """Logique de tournée, sans Home Assistant."""
 
-from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from custom_components.ma_tournee.tracker import TourState, TourTracker, haversine_m
+from custom_components.ma_tournee.const import (
+    EVENT_STOP_DETECTED,
+    EVENT_TOUR_ENDED,
+    EVENT_TOUR_STARTED,
+    MAX_TRACK_POINTS,
+)
+from custom_components.ma_tournee.tracker import (
+    TourState,
+    TourTracker,
+    Trip,
+    haversine_m,
+    trip_to_gpx,
+)
 
 T0 = datetime(2026, 12, 10, 18, 0, tzinfo=UTC)
 HOME = (43.5482, 6.9727)
@@ -101,7 +113,6 @@ def test_commute_counted_apart_from_tour():
     assert t.state.today.trips == 1
     assert abs(t.state.today.distance_m - tour_km) < 0.01
     assert t.state.today.commute_distance_m > commute_before + 2500
-
 
 
 def _overnight_work_commute(start: datetime) -> TourTracker:
@@ -228,8 +239,15 @@ def test_direct_return_home_is_a_commute():
 
 
 def test_old_saved_state_without_new_fields_loads():
-    old = {"day": "2026-12-10", "week": "2026-W50", "last_lat": 43.5, "last_lon": 6.9,
-           "last_time": T0.isoformat(), "current": {"start": T0.isoformat()}, "mode": "tournee"}
+    old = {
+        "day": "2026-12-10",
+        "week": "2026-W50",
+        "last_lat": 43.5,
+        "last_lon": 6.9,
+        "last_time": T0.isoformat(),
+        "current": {"start": T0.isoformat()},
+        "mode": "tournee",
+    }
     state = TourState.from_dict(old)
     assert state.last_fix_time is None
     assert state.current.start_lat is None
@@ -251,12 +269,16 @@ def _way_home(start_local):
 
 
 def test_way_home_after_midnight_is_not_a_tour():
-    paris = ZoneInfo("Europe/Paris")
+    try:
+        winter = summer = ZoneInfo("Europe/Paris")
+    except ZoneInfoNotFoundError:
+        winter = timezone(timedelta(hours=1))
+        summer = timezone(timedelta(hours=2))
     for start in (
-        datetime(2026, 12, 19, 22, 20, tzinfo=paris),
-        datetime(2026, 12, 19, 0, 20, tzinfo=paris),  # encore la veille en UTC
-        datetime(2027, 1, 1, 0, 20, tzinfo=paris),  # encore le mois d'avant en UTC
-        datetime(2026, 7, 14, 1, 30, tzinfo=paris),  # heure d'été : UTC+2
+        datetime(2026, 12, 19, 22, 20, tzinfo=winter),
+        datetime(2026, 12, 19, 0, 20, tzinfo=winter),  # encore la veille en UTC
+        datetime(2027, 1, 1, 0, 20, tzinfo=winter),  # encore le mois d'avant en UTC
+        datetime(2026, 7, 14, 1, 30, tzinfo=summer),  # heure d'été : UTC+2
     ):
         t = _way_home(start)
         for totals in (t.state.today, t.state.this_week, t.state.this_month):
@@ -271,7 +293,11 @@ def test_month_totals_reset_on_first_day():
     t.roll_periods(start)
     t.add_delivery(start, *HOME, tip=3)
     t.end_manual(start + timedelta(minutes=10))
-    assert (t.state.this_month.trips, t.state.this_month.stops, t.state.this_month.tips) == (1, 1, 3)
+    assert (t.state.this_month.trips, t.state.this_month.stops, t.state.this_month.tips) == (
+        1,
+        1,
+        3,
+    )
     t.roll_periods(start + timedelta(hours=3))
     assert t.state.this_month.tips == 3
     t.roll_periods(start + timedelta(days=1))
@@ -309,3 +335,126 @@ def test_month_rebuild_includes_running_tour_once():
     restored.roll_periods(T0 + timedelta(minutes=15))
     restored.tick(T0 + timedelta(minutes=15))
     assert restored.state.this_month.seconds == 15 * 60
+
+
+def test_stationary_tracker_detects_stop_via_tick():
+    """Un traceur qui cesse d'envoyer des positions à l'arrêt détecte l'arrêt via tick()."""
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    spot = _move(*HOME, 1500)
+    t.update(T0 + timedelta(minutes=2), "away", *spot)
+    assert t.active
+    assert t.state.current.stops == 0
+
+    # Aucune nouvelle position GPS pendant 4 minutes : seuls les tics d'une minute passent.
+    t.tick(T0 + timedelta(minutes=3))
+    t.tick(T0 + timedelta(minutes=4))
+    assert t.state.current.stops == 0
+    t.tick(T0 + timedelta(minutes=5))  # 3 min écoulées à l'arrêt
+    assert t.state.current.stops == 1
+    assert t.state.today.stops == 1
+    # Les tics suivants ne doivent pas recompter le même arrêt.
+    t.tick(T0 + timedelta(minutes=6))
+    t.tick(T0 + timedelta(minutes=7))
+    assert t.state.current.stops == 1
+    assert t.state.today.stops == 1
+
+
+def test_stationary_tracker_detects_stop_on_departure_without_tick():
+    """Un arrêt est aussi compté au moment du départ si aucun tic n'a tourné entre-temps."""
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    spot = _move(*HOME, 1500)
+    t.update(T0 + timedelta(minutes=2), "away", *spot)
+    assert t.state.current.stops == 0
+
+    # 4 minutes immobile sans tic, puis redémarrage 200 m plus loin.
+    t.update(T0 + timedelta(minutes=6), "away", *_move(*spot, 200))
+    assert t.state.current.stops == 1
+    assert t.state.today.stops == 1
+
+
+def test_unknown_keys_in_totals_and_trip_do_not_wipe_history():
+    """Des clés inconnues dans Totals, Trip ou history ne doivent jamais effacer l'historique."""
+    t = TourTracker()
+    t.roll_periods(T0)
+    t.add_delivery(T0, *HOME, name="Client A", tip=4.0)
+    t.end_manual(T0 + timedelta(minutes=15), "home", *HOME)
+    payload = t.state.to_dict()
+    payload["future_top"] = True
+    payload["today"]["future_metric"] = 99
+    payload["this_week"]["future_metric"] = 99
+    payload["this_month"]["future_metric"] = 99
+    payload["last"]["future_trip_key"] = "v2"
+    payload["history"][0]["future_trip_key"] = "v2"
+
+    restored = TourState.from_dict(payload)
+    assert len(restored.history) == 1
+    assert restored.last is not None
+    assert restored.today.tips == 4.0
+    parsed = Trip.from_dict(restored.history[0])
+    assert parsed.stops == 1
+
+
+def test_track_polyline_recorded_and_downsampled():
+    """La trace GPS enregistre les points espacés de >= 15 m et reste bornée."""
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    # 350 points espacés de 50 m à ~30 km/h (1 point toutes les 6 secondes).
+    for i in range(1, 360):
+        now = T0 + timedelta(seconds=i * 6)
+        t.update(now, "away", *_move(*HOME, i * 50))
+    assert t.state.current is not None
+    track = t.state.current.track
+    assert len(track) > 100
+    assert len(track) <= MAX_TRACK_POINTS
+    # Le point initial est préservé après décimation.
+    assert abs(track[0][0] - HOME[0]) < 0.001
+
+
+def test_trip_to_gpx_output():
+    """L'export GPX 1.1 contient la trace et les arrêts échappés en XML."""
+    trip = Trip(
+        start=T0.isoformat(),
+        end=(T0 + timedelta(minutes=20)).isoformat(),
+        start_lat=HOME[0],
+        start_lon=HOME[1],
+        track=[[HOME[0], HOME[1]], [*_move(*HOME, 500)]],
+        deliveries=[
+            {
+                "time": (T0 + timedelta(minutes=10)).isoformat(),
+                "latitude": _move(*HOME, 500)[0],
+                "longitude": HOME[1],
+                "name": "M. Dupont & Fils",
+                "note": "Code <1234>",
+                "kind": "Livraison",
+                "tip": 2.5,
+            }
+        ],
+    )
+    gpx = trip_to_gpx(trip, name="Ma tournée")
+    assert 'version="1.1"' in gpx
+    assert "<trkpt " in gpx
+    assert "<wpt " in gpx
+    assert "M. Dupont &amp; Fils" in gpx
+    assert "Code &lt;1234&gt;" in gpx
+
+
+def test_event_callback_emits_lifecycle_events():
+    """Les événements tour_started, stop_detected et tour_ended sont émis."""
+    events: list[tuple[str, dict]] = []
+    t = TourTracker(stop_minutes=3, on_event=lambda kind, data: events.append((kind, data)))
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    spot = _move(*HOME, 800)
+    t.update(T0 + timedelta(minutes=2), "away", *spot)
+    t.tick(T0 + timedelta(minutes=6))
+    t.update(T0 + timedelta(minutes=10), "home", *HOME)
+
+    kinds = [e[0] for e in events]
+    assert kinds == [EVENT_TOUR_STARTED, EVENT_STOP_DETECTED, EVENT_TOUR_ENDED]
+    assert events[1][1]["manual"] is False
+    assert events[2][1]["stops"] == 1

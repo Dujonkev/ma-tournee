@@ -134,3 +134,48 @@ async def test_validation_and_entry_choice(hass):
             {"config_entry_id": second.entry_id, "latitude": 43.5},
             blocking=True,
         )
+
+
+async def test_edit_delete_reclassify_and_export_gpx_services(hass, freezer):
+    _pos(hass, "home", 0)
+    await _setup(hass)
+
+    await hass.services.async_call(DOMAIN, "start_tour", {}, blocking=True)
+    freezer.tick(timedelta(minutes=5))
+    _pos(hass, "not_home", 1500)
+    await hass.services.async_call(
+        DOMAIN, "add_stop", {"name": "Client 1", "tip": 2.0, "kind": "Livraison"}, blocking=True
+    )
+
+    edited = await hass.services.async_call(
+        DOMAIN,
+        "edit_stop",
+        {"stop_index": 0, "name": "Client 1 bis", "tip": 4.5},
+        blocking=True,
+        return_response=True,
+    )
+    assert edited["stop"]["name"] == "Client 1 bis"
+    assert edited["stop"]["tip"] == 4.5
+
+    gpx = await hass.services.async_call(
+        DOMAIN, "export_gpx", {}, blocking=True, return_response=True
+    )
+    assert 'version="1.1"' in gpx["gpx"]
+    assert "Client 1 bis" in gpx["gpx"]
+    assert gpx["filename"].endswith(".gpx")
+
+    deleted_stop = await hass.services.async_call(
+        DOMAIN, "delete_stop", {"stop_index": 0}, blocking=True, return_response=True
+    )
+    assert deleted_stop["deleted"]["name"] == "Client 1 bis"
+
+    freezer.tick(timedelta(minutes=5))
+    await hass.services.async_call(DOMAIN, "end_tour", {}, blocking=True)
+
+    reclassified = await hass.services.async_call(
+        DOMAIN, "reclassify_last_tour", {}, blocking=True, return_response=True
+    )
+    assert reclassified["reclassified"] is not None
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "delete_tour", {"tour_index": 0}, blocking=True)

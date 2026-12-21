@@ -5,22 +5,33 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timedelta
 import logging
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import ATTR_GPS_ACCURACY, ATTR_LATITUDE, ATTR_LONGITUDE, STATE_HOME
+from homeassistant.const import (
+    ATTR_GPS_ACCURACY,
+    ATTR_LATITUDE,
+    ATTR_LONGITUDE,
+    EVENT_HOMEASSISTANT_STARTED,
+    STATE_HOME,
+    Platform,
+)
 from homeassistant.core import (
     Event,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
+    State,
     SupportsResponse,
     callback,
 )
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -28,27 +39,50 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CARD_URL,
+    CARD_VERSION,
     CONF_CONSUMPTION,
     CONF_MAX_ACCURACY,
     CONF_STOP_MINUTES,
     CONF_TRACKER,
     CONF_WORK_ZONE,
-    ZONE_MARGIN_M,
     DEFAULT_CONSUMPTION,
     DEFAULT_MAX_ACCURACY,
     DEFAULT_STOP_MINUTES,
     DOMAIN,
+    FRONTEND_URL_BASE,
     MAX_HISTORY,
     MAX_NOTE_LENGTH,
     PLATFORMS,
+    SAVE_DEBOUNCE_SECONDS,
+    SAVE_FAST_DEBOUNCE_SECONDS,
     SERVICE_ADD_STOP,
+    SERVICE_DELETE_STOP,
+    SERVICE_DELETE_TOUR,
+    SERVICE_EDIT_STOP,
     SERVICE_END,
+    SERVICE_EXPORT_GPX,
     SERVICE_GET_TOURS,
+    SERVICE_RECLASSIFY_LAST_TOUR,
     SERVICE_START,
+    SIGNAL_EVENT,
     SIGNAL_UPDATE,
     STORAGE_VERSION,
+    ZONE_MARGIN_M,
 )
-from .tracker import AWAY, HOME, WORK, TourState, TourTracker, Trip, Totals, haversine_m
+from .repairs import async_check_repairs, async_clear_repairs
+from .tracker import (
+    AWAY,
+    HOME,
+    WORK,
+    Totals,
+    TourError,
+    TourState,
+    TourTracker,
+    Trip,
+    haversine_m,
+    trip_to_gpx,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -58,6 +92,8 @@ ATTR_NOTE = "note"
 ATTR_TIP = "tip"
 ATTR_KIND = "kind"
 ATTR_LIMIT = "limit"
+ATTR_STOP_INDEX = "stop_index"
+ATTR_TOUR_INDEX = "tour_index"
 
 _ENTRY = {vol.Optional(ATTR_ENTRY): cv.string}
 _POSITION = {
@@ -85,6 +121,53 @@ GET_TOURS_SCHEMA = vol.Schema(
         ),
     }
 )
+EDIT_STOP_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_STOP_INDEX): vol.All(vol.Coerce(int), vol.Range(min=0)),
+        vol.Optional(ATTR_TOUR_INDEX): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=MAX_HISTORY - 1)
+        ),
+        vol.Optional(ATTR_NAME): vol.All(cv.string, vol.Length(max=120)),
+        vol.Optional(ATTR_NOTE): vol.All(cv.string, vol.Length(max=MAX_NOTE_LENGTH)),
+        vol.Optional(ATTR_TIP): vol.All(vol.Coerce(float), vol.Range(min=0, max=10_000)),
+        vol.Optional(ATTR_KIND): vol.All(cv.string, vol.Length(max=40)),
+    }
+)
+DELETE_STOP_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_STOP_INDEX): vol.All(vol.Coerce(int), vol.Range(min=0)),
+        vol.Optional(ATTR_TOUR_INDEX): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=MAX_HISTORY - 1)
+        ),
+    }
+)
+DELETE_TOUR_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Optional(ATTR_TOUR_INDEX, default=0): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=MAX_HISTORY - 1)
+        ),
+    }
+)
+RECLASSIFY_SCHEMA = vol.Schema(_ENTRY)
+EXPORT_GPX_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Optional(ATTR_TOUR_INDEX): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=MAX_HISTORY - 1)
+        ),
+    }
+)
+
+COMMUTE_ENTITY_KEYS: tuple[tuple[str, str], ...] = (
+    (Platform.BINARY_SENSOR, "en_trajet"),
+    (Platform.SENSOR, "trajet_distance_aujourdhui"),
+    (Platform.SENSOR, "trajet_temps_aujourdhui"),
+    (Platform.SENSOR, "trajet_distance_semaine"),
+    (Platform.SENSOR, "trajet_distance_mois"),
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -94,21 +177,26 @@ type TourConfigEntry = ConfigEntry[TourManager]
 class TourManager:
     """Relie le traceur Home Assistant à la logique de tournée."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: TourConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
+        )
         self.tracker = TourTracker(
             stop_minutes=self._opt(CONF_STOP_MINUTES, DEFAULT_STOP_MINUTES),
             has_work=bool(self.work_zone),
+            on_event=self._emit_event,
         )
 
-    def _opt(self, key: str, default):
-        return self.entry.options.get(key, self.entry.data.get(key, default))
+    def _opt(self, key: str, default: Any) -> Any:
+        if key in self.entry.options:
+            return self.entry.options[key]
+        return self.entry.data.get(key, default)
 
     @property
     def tracker_entity(self) -> str:
-        return self.entry.data[CONF_TRACKER]
+        return str(self.entry.data[CONF_TRACKER])
 
     @property
     def work_zone(self) -> str | None:
@@ -118,13 +206,14 @@ class TourManager:
         zone = self.hass.states.get(zone_id)
         if zone is None or lat is None or lon is None:
             return False
+        z_lat = zone.attributes.get(ATTR_LATITUDE)
+        z_lon = zone.attributes.get(ATTR_LONGITUDE)
+        if z_lat is None or z_lon is None:
+            return False
         radius = float(zone.attributes.get("radius", 100)) + ZONE_MARGIN_M
-        return (
-            haversine_m(lat, lon, zone.attributes["latitude"], zone.attributes["longitude"])
-            <= radius
-        )
+        return haversine_m(lat, lon, float(z_lat), float(z_lon)) <= radius
 
-    def _place(self, state, lat, lon) -> str:
+    def _place(self, state: State, lat: float | None, lon: float | None) -> str:
         if state.state == STATE_HOME:
             return HOME
         work = self.work_zone
@@ -142,28 +231,80 @@ class TourManager:
     def signal(self) -> str:
         return SIGNAL_UPDATE.format(self.entry.entry_id)
 
+    @property
+    def event_signal(self) -> str:
+        return SIGNAL_EVENT.format(self.entry.entry_id)
+
+    @callback
+    def _emit_event(self, event_type: str, event_data: dict[str, Any]) -> None:
+        async_dispatcher_send(self.hass, self.event_signal, event_type, event_data)
+
     async def async_setup(self) -> None:
         data = await self._store.async_load()
         if data:
             try:
                 self.tracker.state = TourState.from_dict(data)
-            except (TypeError, KeyError, ValueError):
-                _LOGGER.warning("Historique de tournée illisible, on repart de zéro")
+            except (TypeError, KeyError, ValueError) as err:
+                _LOGGER.error(
+                    "Historique de tournée corrompu pour %s (%s) : sauvegarde de secours créée",
+                    self.entry.entry_id,
+                    err,
+                )
+                backup_store: Store[dict[str, Any]] = Store(
+                    self.hass,
+                    STORAGE_VERSION,
+                    f"{DOMAIN}.{self.entry.entry_id}.corrupt_backup",
+                )
+                await backup_store.async_save(
+                    {"backed_up_at": dt_util.utcnow().isoformat(), "raw": data}
+                )
+                # Récupération partielle de l'historique lisible le cas échéant.
+                if isinstance(data, dict) and isinstance(data.get("history"), list):
+                    salvaged = [
+                        item
+                        for item in data["history"]
+                        if isinstance(item, dict) and item.get("start")
+                    ]
+                    if salvaged:
+                        self.tracker.state.history = salvaged[-MAX_HISTORY:]
+                        try:
+                            self.tracker.state.last = Trip.from_dict(salvaged[-1])
+                        except (TypeError, ValueError):
+                            self.tracker.state.last = None
+
         self.tracker.roll_periods(dt_util.now())
         self._handle_state(dt_util.utcnow())
+
+        watched = [self.tracker_entity]
+        if self.work_zone:
+            watched.append(self.work_zone)
         self.entry.async_on_unload(
-            async_track_state_change_event(self.hass, [self.tracker_entity], self._on_change)
+            async_track_state_change_event(self.hass, watched, self._on_change)
         )
         self.entry.async_on_unload(
             async_track_time_interval(self.hass, self._on_tick, timedelta(minutes=1))
         )
 
+        if self.hass.is_running:
+            async_check_repairs(self.hass, self)
+        else:
+            self.entry.async_on_unload(
+                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_ha_started)
+            )
+
     @callback
-    def _on_change(self, _event: Event) -> None:
-        self._handle_state(dt_util.utcnow())
+    def _on_ha_started(self, _event: Event) -> None:
+        async_check_repairs(self.hass, self)
+
+    @callback
+    def _on_change(self, event: Event) -> None:
+        async_check_repairs(self.hass, self)
+        if event.data.get("entity_id") == self.tracker_entity:
+            self._handle_state(dt_util.utcnow())
 
     @callback
     def _on_tick(self, now: datetime) -> None:
+        async_check_repairs(self.hass, self)
         self.tracker.roll_periods(dt_util.as_local(now))
         if self.tracker.tick(dt_util.utcnow()):
             self._save()
@@ -184,8 +325,9 @@ class TourManager:
             self._save()
         self._notify()
 
-    def _save(self) -> None:
-        self._store.async_delay_save(self.tracker.state.to_dict, 30)
+    def _save(self, *, immediate: bool = False) -> None:
+        delay = SAVE_FAST_DEBOUNCE_SECONDS if immediate else SAVE_DEBOUNCE_SECONDS
+        self._store.async_delay_save(self.tracker.state.to_dict, delay)
 
     # ------------------------------------------------------------ actions
 
@@ -198,8 +340,8 @@ class TourManager:
         lon = state.attributes.get(ATTR_LONGITUDE)
         return self._place(state, lat, lon), lat, lon, state.attributes.get(ATTR_GPS_ACCURACY)
 
-    def _commit(self) -> None:
-        self._save()
+    def _commit(self, *, immediate: bool = True) -> None:
+        self._save(immediate=immediate)
         self._notify()
 
     @callback
@@ -209,16 +351,16 @@ class TourManager:
         if lat is None or lon is None:
             _, lat, lon, _ = self._position()
         started = self.tracker.start_manual(now, lat, lon)
-        self._commit()
+        self._commit(immediate=True)
         return started
 
     @callback
     def end(self) -> Trip | None:
         now = dt_util.utcnow()
         self.tracker.roll_periods(dt_util.as_local(now))
-        place, _, _, _ = self._position()
-        trip = self.tracker.end_manual(now, place)
-        self._commit()
+        place, lat, lon, _ = self._position()
+        trip = self.tracker.end_manual(now, place, lat, lon)
+        self._commit(immediate=True)
         return trip
 
     @callback
@@ -239,14 +381,63 @@ class TourManager:
             tip=data.get(ATTR_TIP),
             kind=data.get(ATTR_KIND),
         )
-        self._commit()
+        self._commit(immediate=True)
         return stop
+
+    @callback
+    def edit_stop(self, data: dict[str, Any]) -> dict[str, Any]:
+        self.tracker.roll_periods(dt_util.now())
+        stop = self.tracker.edit_stop(
+            data[ATTR_STOP_INDEX],
+            tour_index=data.get(ATTR_TOUR_INDEX),
+            name=data.get(ATTR_NAME),
+            note=data.get(ATTR_NOTE),
+            tip=data.get(ATTR_TIP),
+            kind=data.get(ATTR_KIND),
+        )
+        self._commit(immediate=True)
+        return stop
+
+    @callback
+    def delete_stop(self, data: dict[str, Any]) -> dict[str, Any]:
+        self.tracker.roll_periods(dt_util.now())
+        removed = self.tracker.delete_stop(
+            data[ATTR_STOP_INDEX],
+            tour_index=data.get(ATTR_TOUR_INDEX),
+        )
+        self._commit(immediate=True)
+        return removed
+
+    @callback
+    def delete_tour(self, tour_index: int) -> dict[str, Any]:
+        self.tracker.roll_periods(dt_util.now())
+        removed = self.tracker.delete_tour(tour_index)
+        self._commit(immediate=True)
+        return removed
+
+    @callback
+    def reclassify_last_tour(self) -> dict[str, Any]:
+        self.tracker.roll_periods(dt_util.now())
+        reclassified = self.tracker.reclassify_last_tour()
+        self._commit(immediate=True)
+        return reclassified
+
+    def export_gpx(self, tour_index: int | None = None) -> dict[str, Any]:
+        trip = self.tracker.get_trip(tour_index)
+        gpx = trip_to_gpx(trip, name=self.entry.title)
+        stamp = trip.start[:19].replace(":", "-")
+        return {"gpx": gpx, "filename": f"ma-tournee-{stamp}.gpx"}
 
     def tours(self, limit: int) -> dict[str, Any]:
         """Tout sur les tournées : en cours, totaux et historique (récent d'abord)."""
         now = dt_util.utcnow()
         s = self.tracker.state
-        history = [_trip_view(Trip(**t), now) for t in reversed(s.history[-limit:])]
+        history: list[dict[str, Any]] = []
+        for raw in reversed(s.history[-limit:]):
+            try:
+                history.append(_trip_view(Trip.from_dict(raw), now))
+            except (TypeError, ValueError):
+                continue
         return {
             "on_tour": self.tracker.active,
             "manual": s.manual_tour,
@@ -315,8 +506,29 @@ def _manager(hass: HomeAssistant, call: ServiceCall) -> TourManager:
     return entries[0].runtime_data
 
 
+def _cleanup_orphaned_commute_entities(hass: HomeAssistant, entry_id: str) -> None:
+    """Supprime les entités de trajet orphelines quand la zone de travail est retirée."""
+    registry = er.async_get(hass)
+    for domain, key in COMMUTE_ENTITY_KEYS:
+        entity_id = registry.async_get_entity_id(domain, DOMAIN, f"{entry_id}_{key}")
+        if entity_id is not None:
+            registry.async_remove(entity_id)
+
+
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Enregistre les fichiers statiques et la carte Lovelace."""
+    www_dir = Path(__file__).parent / "www"
+    if getattr(hass, "http", None) is not None:
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(FRONTEND_URL_BASE, str(www_dir), cache_headers=False)]
+        )
+    if "frontend" in hass.config.components:
+        add_extra_js_url(hass, f"{CARD_URL}?v={CARD_VERSION}")
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Actions de l'intégration (pour l'appli Android, les scripts…)."""
+    """Actions de l'intégration (pour l'appli Android, la carte Lovelace, les scripts…)."""
+    await _async_register_frontend(hass)
 
     async def _start(call: ServiceCall) -> ServiceResponse:
         manager = _manager(hass, call)
@@ -342,6 +554,63 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _get_tours(call: ServiceCall) -> ServiceResponse:
         return _manager(hass, call).tours(call.data[ATTR_LIMIT])
 
+    async def _edit_stop(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass, call)
+        try:
+            stop = manager.edit_stop(dict(call.data))
+        except TourError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=err.key
+            ) from err
+        if not call.return_response:
+            return None
+        return {"stop": stop}
+
+    async def _delete_stop(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass, call)
+        try:
+            deleted = manager.delete_stop(dict(call.data))
+        except TourError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=err.key
+            ) from err
+        if not call.return_response:
+            return None
+        return {"deleted": deleted}
+
+    async def _delete_tour(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass, call)
+        try:
+            deleted = manager.delete_tour(call.data[ATTR_TOUR_INDEX])
+        except TourError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=err.key
+            ) from err
+        if not call.return_response:
+            return None
+        return {"deleted": _trip_view(Trip.from_dict(deleted), dt_util.utcnow())}
+
+    async def _reclassify_last_tour(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass, call)
+        try:
+            reclassified = manager.reclassify_last_tour()
+        except TourError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=err.key
+            ) from err
+        if not call.return_response:
+            return None
+        return {"reclassified": _trip_view(Trip.from_dict(reclassified), dt_util.utcnow())}
+
+    async def _export_gpx(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass, call)
+        try:
+            return manager.export_gpx(call.data.get(ATTR_TOUR_INDEX))
+        except TourError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=err.key
+            ) from err
+
     hass.services.async_register(
         DOMAIN, SERVICE_START, _start, START_SCHEMA, supports_response=SupportsResponse.OPTIONAL
     )
@@ -362,12 +631,49 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         GET_TOURS_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_EDIT_STOP,
+        _edit_stop,
+        EDIT_STOP_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DELETE_STOP,
+        _delete_stop,
+        DELETE_STOP_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DELETE_TOUR,
+        _delete_tour,
+        DELETE_TOUR_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RECLASSIFY_LAST_TOUR,
+        _reclassify_last_tour,
+        RECLASSIFY_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_EXPORT_GPX,
+        _export_gpx,
+        EXPORT_GPX_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TourConfigEntry) -> bool:
     manager = TourManager(hass, entry)
     entry.runtime_data = manager
+    if not manager.work_zone:
+        _cleanup_orphaned_commute_entities(hass, entry.entry_id)
     await manager.async_setup()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
@@ -381,3 +687,8 @@ async def _reload(hass: HomeAssistant, entry: TourConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: TourConfigEntry) -> bool:
     await entry.runtime_data.async_shutdown()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: TourConfigEntry) -> None:
+    """Nettoie les issues de réparation lors de la suppression d'une entrée."""
+    async_clear_repairs(hass, entry.entry_id)

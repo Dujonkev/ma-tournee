@@ -74,6 +74,10 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 |---|---|
 | `binary_sensor` **En tournée** | Allumé du départ au retour; départ, km et arrêts de la tournée en cours en attributs |
 | `binary_sensor` **Trajet maison ↔ travail** | Allumé pendant le trajet (avec un lieu de travail) |
+| `event` **Activité de tournée** | Émet `tour_started`, `tour_ended` et `stop_detected` pour tes automatisations |
+| `sensor` **Tournée en cours : distance** / **durée** | Distance et durée en direct de la tournée active |
+| `sensor` **Arrêts moyens par heure** / **Pourboires moyens par heure** | Cadence et rentabilité horaire (avec détail jour / semaine / mois en attributs) |
+| `sensor` **Distance moyenne par livraison** | Km moyens parcourus par arrêt |
 | `sensor` **Distance aujourd'hui** | Km parcourus en tournée depuis minuit |
 | `sensor` **Temps dehors aujourd'hui** | Minutes passées en tournée |
 | `sensor` **Arrêts aujourd'hui** | Arrêts de plus de 3 min (≈ livraisons) |
@@ -99,6 +103,8 @@ Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette se
 | Consommation du scooter | 40 Wh/km | Pour estimer l'énergie à recharger |
 | Précision GPS minimale | 100 m | Les positions moins précises sont ignorées pour les km (voir ci-dessous) |
 
+Besoin de changer de téléphone ou de traceur GPS ? Utilise **Reconfigurer** sur l'intégration : ton historique (500 tournées) et tes statistiques sont conservés. Si le traceur ou la zone de travail disparaît, une alerte **Réparations** te prévient automatiquement.
+
 ## 📱 Appli Android et actions
 
 L'appli **Ma tournée** pour Android pilote l'intégration depuis le téléphone :
@@ -122,6 +128,11 @@ Les mêmes fonctions existent en **actions** Home Assistant, pour un script, un 
 | `ma_tournee.end_tour` | Termine la tournée en cours et la range dans l'historique |
 | `ma_tournee.add_stop` | Ajoute un arrêt : `latitude`, `longitude`, `gps_accuracy`, `name`, `note`, `tip`, `kind` (tous facultatifs ; sans position, celle du traceur). Démarre une tournée s'il n'y en a pas |
 | `ma_tournee.get_tours` | Renvoie la tournée en cours, les totaux du jour, de la semaine et du mois (km, minutes, arrêts, tournées, pourboires) et l'historique (`limit`, 50 par défaut, 500 au plus) |
+| `ma_tournee.edit_stop` | Modifie un arrêt existant (`stop_index`, `tour_index` facultatif, `name`, `note`, `tip`, `kind`) et ajuste les totaux de pourboires |
+| `ma_tournee.delete_stop` | Supprime un arrêt (`stop_index`, `tour_index` facultatif) et ajuste les totaux |
+| `ma_tournee.delete_tour` | Supprime une tournée terminée de l'historique (`tour_index`, 0 = la plus récente) |
+| `ma_tournee.reclassify_last_tour` | Reclasse la dernière tournée terminée en trajet maison ↔ travail |
+| `ma_tournee.export_gpx` | Exporte la trace GPS et les arrêts d'une tournée au format GPX 1.1 |
 
 ```yaml
 # Bouton « livraison faite » sur un tableau de bord
@@ -135,7 +146,20 @@ L'historique garde les **500 dernières tournées** avec leurs arrêts. Les diag
 
 ## 🎨 Carte prête à l'emploi
 
-Cartes natives uniquement : **Tableau de bord → ✏️ Modifier → + Ajouter une carte → Manuel**, puis colle [`examples/carte-dashboard.yaml`](examples/carte-dashboard.yaml). Elle affiche les km, le temps dehors, les arrêts, l'énergie, un graphique des 14 derniers jours et le résumé de la semaine.
+### Carte personnalisée intégrée (`custom:ma-tournee-card`)
+
+Ma tournée embarque et enregistre automatiquement une carte Lovelace dédiée avec **chrono en direct**, boutons **Démarrer / Ajouter un arrêt / Terminer**, **carte interactive Leaflet locale** (tracé GPS + marqueurs d'arrêts par type), **export GPX** et résumé **Jour / Semaine / Mois** :
+
+```yaml
+type: custom:ma-tournee-card
+title: Ma tournée
+show_map: true
+map_height: 240
+```
+
+### Cartes natives uniquement
+
+Si tu préfères des cartes natives : **Tableau de bord → ✏️ Modifier → + Ajouter une carte → Manuel**, puis colle [`examples/carte-dashboard.yaml`](examples/carte-dashboard.yaml). Elle affiche les km, le temps dehors, les arrêts, l'énergie, un graphique des 14 derniers jours et le résumé de la semaine.
 
 **Autre carte : ma semaine.** Km, temps dehors et trajets de la semaine, dernière tournée, km et livraisons jour par jour sur 7 jours. YAML : [`examples/carte-semaine.yaml`](examples/carte-semaine.yaml).
 

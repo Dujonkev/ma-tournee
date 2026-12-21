@@ -68,7 +68,6 @@ add_stop:
           min: 0
           max: 10000
           step: 0.1
-          unit_of_measurement: "€"
           mode: box
     kind:
       example: livraison
@@ -87,4 +86,95 @@ get_tours:
         number:
           min: 1
           max: 500
+          mode: box
+
+edit_stop:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: ma_tournee
+    stop_index:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 500
+          mode: box
+    tour_index:
+      selector:
+        number:
+          min: 0
+          max: 499
+          mode: box
+    name:
+      selector:
+        text:
+    note:
+      selector:
+        text:
+          multiline: true
+    tip:
+      selector:
+        number:
+          min: 0
+          max: 10000
+          step: 0.1
+          mode: box
+    kind:
+      selector:
+        text:
+
+delete_stop:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: ma_tournee
+    stop_index:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 500
+          mode: box
+    tour_index:
+      selector:
+        number:
+          min: 0
+          max: 499
+          mode: box
+
+delete_tour:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: ma_tournee
+    tour_index:
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 499
+          mode: box
+
+reclassify_last_tour:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: ma_tournee
+
+export_gpx:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: ma_tournee
+    tour_index:
+      selector:
+        number:
+          min: 0
+          max: 499
           mode: box

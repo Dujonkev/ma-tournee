@@ -28,13 +28,22 @@ from .const import (
 def _box(min_: float, max_: float, step: float, unit: str) -> selector.NumberSelector:
     return selector.NumberSelector(
         selector.NumberSelectorConfig(
-            min=min_, max=max_, step=step, unit_of_measurement=unit,
+            min=min_,
+            max=max_,
+            step=step,
+            unit_of_measurement=unit,
             mode=selector.NumberSelectorMode.BOX,
         )
     )
 
 
-def _options_schema(values: dict[str, Any]) -> dict:
+def _tracker_selector() -> selector.EntitySelector:
+    return selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["device_tracker", "person"])
+    )
+
+
+def _options_schema(values: dict[str, Any]) -> dict[Any, Any]:
     return {
         vol.Optional(
             CONF_WORK_ZONE, description={"suggested_value": values.get(CONF_WORK_ZONE)}
@@ -52,6 +61,8 @@ def _options_schema(values: dict[str, Any]) -> dict:
 
 
 class TourConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Flux de configuration et de reconfiguration de Ma tournée."""
+
     VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -63,13 +74,35 @@ class TourConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_NAME, default=DEFAULT_NAME): str,
-                vol.Required(CONF_TRACKER): selector.EntitySelector(
-                    selector.EntitySelectorConfig(domain=["device_tracker", "person"])
-                ),
+                vol.Required(CONF_TRACKER): _tracker_selector(),
                 **_options_schema({}),
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Permet de changer le traceur GPS sans perdre l'historique."""
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            new_tracker = user_input[CONF_TRACKER]
+            if new_tracker != entry.unique_id:
+                await self.async_set_unique_id(new_tracker)
+                self._abort_if_unique_id_configured()
+            return self.async_update_reload_and_abort(
+                entry,
+                unique_id=new_tracker,
+                data_updates={CONF_TRACKER: new_tracker},
+            )
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_TRACKER, default=entry.data.get(CONF_TRACKER)
+                ): _tracker_selector(),
+            }
+        )
+        return self.async_show_form(step_id="reconfigure", data_schema=schema)
 
     @staticmethod
     @callback
@@ -78,8 +111,14 @@ class TourConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class TourOptionsFlow(OptionsFlow):
+    """Options de Ma tournée."""
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            # Mémoriser explicitement None quand la zone de travail est effacée
+            # afin de ne pas retomber sur la valeur initiale de config_entry.data.
+            options = dict(user_input)
+            options[CONF_WORK_ZONE] = user_input.get(CONF_WORK_ZONE) or None
+            return self.async_create_entry(data=options)
         values = {**self.config_entry.data, **self.config_entry.options}
         return self.async_show_form(step_id="init", data_schema=vol.Schema(_options_schema(values)))
