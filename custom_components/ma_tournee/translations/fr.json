@@ -19,10 +19,21 @@
           "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km.",
           "work_zone": "Zone d'où partent les tournées (ex. le restaurant). Les trajets depuis la maison sont alors comptés à part. Vide = les tournées partent de la maison."
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigurer le traceur",
+        "description": "Change de traceur GPS sans perdre ton historique de tournées ni tes statistiques.",
+        "data": {
+          "tracker": "Traceur du scooter"
+        },
+        "data_description": {
+          "tracker": "Un device_tracker ou une personne avec une position GPS (état « home » à la maison)."
+        }
       }
     },
     "abort": {
-      "already_configured": "Ce traceur est déjà suivi."
+      "already_configured": "Ce traceur est déjà suivi.",
+      "reconfigure_successful": "Traceur mis à jour tout en conservant ton historique de tournées."
     }
   },
   "options": {
@@ -44,6 +55,16 @@
       }
     }
   },
+  "issues": {
+    "tracker_missing": {
+      "title": "Traceur introuvable pour {entry_title}",
+      "description": "L'entité GPS `{entity_id}` n'existe plus dans Home Assistant. Utilise **Reconfigurer** sur l'intégration Ma tournée pour choisir un nouveau traceur sans perdre ton historique."
+    },
+    "work_zone_missing": {
+      "title": "Zone de travail introuvable pour {entry_title}",
+      "description": "La zone de travail configurée `{entity_id}` n'existe plus dans Home Assistant. Recrée la zone ou mets à jour l'option lieu de travail dans Ma tournée."
+    }
+  },
   "entity": {
     "binary_sensor": {
       "en_tournee": {
@@ -51,6 +72,20 @@
       },
       "en_trajet": {
         "name": "Trajet maison ↔ travail"
+      }
+    },
+    "event": {
+      "tour_event": {
+        "name": "Activité de tournée",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "tour_started": "Tournée démarrée",
+              "tour_ended": "Tournée terminée",
+              "stop_detected": "Arrêt détecté"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -86,6 +121,21 @@
       },
       "derniere_tournee_duree": {
         "name": "Dernière tournée : durée"
+      },
+      "tournee_en_cours_distance": {
+        "name": "Tournée en cours : distance"
+      },
+      "tournee_en_cours_duree": {
+        "name": "Tournée en cours : durée"
+      },
+      "arrets_par_heure": {
+        "name": "Arrêts moyens par heure"
+      },
+      "pourboires_par_heure": {
+        "name": "Pourboires moyens par heure"
+      },
+      "distance_moyenne_livraison": {
+        "name": "Distance moyenne par livraison"
       },
       "trajet_distance_aujourdhui": {
         "name": "Trajet maison ↔ travail aujourd'hui"
@@ -175,7 +225,7 @@
         },
         "tip": {
           "name": "Pourboire",
-          "description": "Pourboire reçu, en euros."
+          "description": "Pourboire reçu (dans la devise de Home Assistant)."
         },
         "kind": {
           "name": "Type",
@@ -196,6 +246,96 @@
           "description": "Combien de tournées passées renvoyer, les plus récentes d'abord."
         }
       }
+    },
+    "edit_stop": {
+      "name": "Modifier un arrêt",
+      "description": "Met à jour les informations d'un arrêt enregistré (nom, note, pourboire, type) et ajuste les totaux de pourboires.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "stop_index": {
+          "name": "Index de l'arrêt",
+          "description": "Position (à partir de 0) de l'arrêt dans la liste des livraisons de la tournée."
+        },
+        "tour_index": {
+          "name": "Index de la tournée",
+          "description": "Vide pour la tournée en cours, ou 0 pour la dernière tournée terminée."
+        },
+        "name": {
+          "name": "Nom",
+          "description": "Nouveau nom ou numéro de commande (chaîne vide pour effacer)."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Nouvelle note (chaîne vide pour effacer)."
+        },
+        "tip": {
+          "name": "Pourboire",
+          "description": "Nouveau montant de pourboire (dans la devise de Home Assistant)."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Nouveau type d'arrêt (chaîne vide pour effacer)."
+        }
+      }
+    },
+    "delete_stop": {
+      "name": "Supprimer un arrêt",
+      "description": "Supprime un arrêt enregistré de la tournée en cours ou d'une tournée terminée et ajuste les totaux.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "stop_index": {
+          "name": "Index de l'arrêt",
+          "description": "Position (à partir de 0) de l'arrêt à supprimer."
+        },
+        "tour_index": {
+          "name": "Index de la tournée",
+          "description": "Vide pour la tournée en cours, ou 0 pour la dernière tournée terminée."
+        }
+      }
+    },
+    "delete_tour": {
+      "name": "Supprimer une tournée",
+      "description": "Supprime une tournée terminée de l'historique et ajuste les totaux de la période en cours.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "tour_index": {
+          "name": "Index de la tournée",
+          "description": "Position (à partir de 0) dans l'historique (0 = la plus récente)."
+        }
+      }
+    },
+    "reclassify_last_tour": {
+      "name": "Reclasser la dernière tournée en trajet",
+      "description": "Transforme la dernière tournée terminée en trajet maison ↔ travail et ajuste les totaux.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        }
+      }
+    },
+    "export_gpx": {
+      "name": "Exporter une tournée en GPX",
+      "description": "Renvoie un document GPX 1.1 contenant la trace GPS et les arrêts enregistrés.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "tour_index": {
+          "name": "Index de la tournée",
+          "description": "Vide pour la tournée en cours (ou la dernière terminée), ou 0 pour la dernière terminée."
+        }
+      }
     }
   },
   "exceptions": {
@@ -207,6 +347,18 @@
     },
     "several_entries": {
       "message": "Il y a plusieurs entrées Ma tournée : indique config_entry_id."
+    },
+    "no_active_tour": {
+      "message": "Aucune tournée n'est en cours."
+    },
+    "no_tour_found": {
+      "message": "Aucune tournée correspondante n'a été trouvée."
+    },
+    "stop_not_found": {
+      "message": "Aucun arrêt n'existe à cet index."
+    },
+    "no_history": {
+      "message": "Aucune tournée terminée dans l'historique."
     }
   }
 }

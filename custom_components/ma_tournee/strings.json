@@ -19,10 +19,21 @@
           "max_accuracy": "Less accurate positions are ignored for distance.",
           "work_zone": "Zone tours start from (e.g. the restaurant). Trips from home are then counted separately. Empty = tours start from home."
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure tracker",
+        "description": "Switch to a new GPS tracker without losing your tour history or statistics.",
+        "data": {
+          "tracker": "Scooter tracker"
+        },
+        "data_description": {
+          "tracker": "A device_tracker or person with a GPS position (state \"home\" at home)."
+        }
       }
     },
     "abort": {
-      "already_configured": "This tracker is already tracked."
+      "already_configured": "This tracker is already tracked.",
+      "reconfigure_successful": "Tracker updated while keeping your tour history."
     }
   },
   "options": {
@@ -44,6 +55,16 @@
       }
     }
   },
+  "issues": {
+    "tracker_missing": {
+      "title": "Tracker unavailable for {entry_title}",
+      "description": "The GPS tracker entity `{entity_id}` no longer exists in Home Assistant. Use **Reconfigure** on the Ma tournée integration to select a new tracker without losing your history."
+    },
+    "work_zone_missing": {
+      "title": "Workplace zone unavailable for {entry_title}",
+      "description": "The configured workplace zone `{entity_id}` no longer exists in Home Assistant. Recreate the zone or update the workplace option in Ma tournée."
+    }
+  },
   "entity": {
     "binary_sensor": {
       "en_tournee": {
@@ -51,6 +72,20 @@
       },
       "en_trajet": {
         "name": "Commuting"
+      }
+    },
+    "event": {
+      "tour_event": {
+        "name": "Tour activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "tour_started": "Tour started",
+              "tour_ended": "Tour ended",
+              "stop_detected": "Stop detected"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -86,6 +121,21 @@
       },
       "derniere_tournee_duree": {
         "name": "Last tour duration"
+      },
+      "tournee_en_cours_distance": {
+        "name": "Current tour distance"
+      },
+      "tournee_en_cours_duree": {
+        "name": "Current tour duration"
+      },
+      "arrets_par_heure": {
+        "name": "Average stops per hour"
+      },
+      "pourboires_par_heure": {
+        "name": "Average tips per hour"
+      },
+      "distance_moyenne_livraison": {
+        "name": "Average distance per delivery"
       },
       "trajet_distance_aujourdhui": {
         "name": "Commute distance today"
@@ -175,7 +225,7 @@
         },
         "tip": {
           "name": "Tip",
-          "description": "Tip received, in euros."
+          "description": "Tip received (in your Home Assistant currency)."
         },
         "kind": {
           "name": "Kind",
@@ -196,6 +246,96 @@
           "description": "How many past tours to return, most recent first."
         }
       }
+    },
+    "edit_stop": {
+      "name": "Edit a stop",
+      "description": "Updates a recorded stop's details (name, note, tip, kind) and adjusts tip totals.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "stop_index": {
+          "name": "Stop index",
+          "description": "Zero-based index of the stop within the tour's deliveries list."
+        },
+        "tour_index": {
+          "name": "Tour index",
+          "description": "Leave empty for the active tour, or 0 for the most recent completed tour."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New customer name or order number (empty string clears it)."
+        },
+        "note": {
+          "name": "Note",
+          "description": "New note (empty string clears it)."
+        },
+        "tip": {
+          "name": "Tip",
+          "description": "Updated tip amount (in your Home Assistant currency)."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "Updated stop label (empty string clears it)."
+        }
+      }
+    },
+    "delete_stop": {
+      "name": "Delete a stop",
+      "description": "Removes a recorded stop from the active tour or a completed tour and adjusts totals.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "stop_index": {
+          "name": "Stop index",
+          "description": "Zero-based index of the stop to delete."
+        },
+        "tour_index": {
+          "name": "Tour index",
+          "description": "Leave empty for the active tour, or 0 for the most recent completed tour."
+        }
+      }
+    },
+    "delete_tour": {
+      "name": "Delete a tour",
+      "description": "Removes a completed tour from history and adjusts current period totals.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "tour_index": {
+          "name": "Tour index",
+          "description": "Zero-based index in history (0 = most recent completed tour)."
+        }
+      }
+    },
+    "reclassify_last_tour": {
+      "name": "Reclassify last tour as commute",
+      "description": "Converts the most recent completed tour into a home ↔ workplace commute and adjusts totals.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        }
+      }
+    },
+    "export_gpx": {
+      "name": "Export tour as GPX",
+      "description": "Returns a GPX 1.1 XML document containing the route track and recorded stops.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "tour_index": {
+          "name": "Tour index",
+          "description": "Leave empty for the active tour (or last completed tour), or 0 for the most recent completed tour."
+        }
+      }
     }
   },
   "exceptions": {
@@ -207,6 +347,18 @@
     },
     "several_entries": {
       "message": "Several Ma tournée entries exist: give config_entry_id."
+    },
+    "no_active_tour": {
+      "message": "No tour is currently running."
+    },
+    "no_tour_found": {
+      "message": "No matching tour was found."
+    },
+    "stop_not_found": {
+      "message": "No stop exists at this index."
+    },
+    "no_history": {
+      "message": "There are no completed tours in history."
     }
   }
 }

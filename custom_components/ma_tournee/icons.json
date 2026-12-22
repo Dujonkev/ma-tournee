@@ -14,6 +14,20 @@
         }
       }
     },
+    "event": {
+      "tour_event": {
+        "default": "mdi:bell-ring-outline",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "tour_started": "mdi:play-circle-outline",
+              "tour_ended": "mdi:stop-circle-outline",
+              "stop_detected": "mdi:map-marker-check-outline"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "distance_aujourdhui": {
         "default": "mdi:map-marker-distance"
@@ -41,6 +55,21 @@
       },
       "derniere_tournee_duree": {
         "default": "mdi:clock-end"
+      },
+      "tournee_en_cours_distance": {
+        "default": "mdi:map-marker-path"
+      },
+      "tournee_en_cours_duree": {
+        "default": "mdi:timer-play-outline"
+      },
+      "arrets_par_heure": {
+        "default": "mdi:speedometer"
+      },
+      "pourboires_par_heure": {
+        "default": "mdi:cash-clock"
+      },
+      "distance_moyenne_livraison": {
+        "default": "mdi:map-marker-radius"
       },
       "trajet_distance_aujourdhui": {
         "default": "mdi:home-export-outline"
@@ -75,6 +104,35 @@
       "trajet_distance_mois": {
         "default": "mdi:calendar-month-outline"
       }
+    }
+  },
+  "services": {
+    "start_tour": {
+      "service": "mdi:play-circle"
+    },
+    "end_tour": {
+      "service": "mdi:stop-circle"
+    },
+    "add_stop": {
+      "service": "mdi:map-marker-plus"
+    },
+    "get_tours": {
+      "service": "mdi:format-list-bulleted"
+    },
+    "edit_stop": {
+      "service": "mdi:pencil"
+    },
+    "delete_stop": {
+      "service": "mdi:map-marker-remove"
+    },
+    "delete_tour": {
+      "service": "mdi:delete"
+    },
+    "reclassify_last_tour": {
+      "service": "mdi:home-switch"
+    },
+    "export_gpx": {
+      "service": "mdi:map-marker-path"
     }
   }
 }
