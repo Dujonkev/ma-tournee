@@ -2,13 +2,16 @@ package fr.djangohome.matournee;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.content.res.ColorStateList;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -25,14 +28,10 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -47,6 +46,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -54,31 +54,25 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Ma tournée pour Android : pilote l'intégration Home Assistant « ma_tournee ».
- * Démarrer / terminer une tournée, ajouter un arrêt avec la position du téléphone
- * et des infos (nom, note, pourboire), consulter l'historique et l'exporter.
+ * Quatre onglets : tournée en cours, historique, statistiques et carnet de clients.
  */
 public class MainActivity extends Activity {
-
-    // Palette sombre proche de Home Assistant, accent orange « scooter ».
-    private static final int BG = Color.parseColor("#0B0F14");
-    private static final int CARD = Color.parseColor("#161B22");
-    private static final int CARD_2 = Color.parseColor("#1F2630");
-    private static final int TEXT = Color.parseColor("#E6EDF3");
-    private static final int MUTED = Color.parseColor("#8B949E");
-    private static final int PRIMARY = Color.parseColor("#FF9F43");
-    private static final int ON_PRIMARY = Color.parseColor("#0B0F14");
-    private static final int DANGER = Color.parseColor("#EF5350");
-    private static final int WARNING = Color.parseColor("#E6A23C");
-    private static final int ERROR = Color.parseColor("#EF5350");
-    private static final int SUCCESS = Color.parseColor("#4CAF50");
 
     private static final String DEFAULT_URL = "";
     private static final String URL_HINT = "https://homeassistant.local:8123";
@@ -87,10 +81,20 @@ public class MainActivity extends Activity {
     private static final int REQ_BACKUP = 43;
     private static final int REQ_RESTORE = 44;
     private static final int REQ_EXPORT_CSV = 45;
+    private static final int REQ_NOTIFICATIONS = 46;
+    private static final int REQ_EXPORT_GPX = 47;
     private static final long REFRESH_MS = 30_000;
-    private static final int HISTORY_LIMIT = 500;
+    private static final int HISTORY_LIMIT = 500;  // premier chargement, puis après chaque saisie
+    private static final int RECENT_LIMIT = 3;     // actualisation automatique
+    private static final int CACHED_TOURS = 60;    // gardées pour l'ouverture hors ligne
+    private static final int CLIENT_PAGE = 60;
+    private static final float NEARBY_M = 60;
     private static final Locale FR = Locale.FRANCE;
     private static final String[] KINDS = {"Livraison", "Retrait", "Pause", "Autre"};
+
+    private static final int TOUR = 0, HISTORY = 1, STATS = 2, CLIENTS = 3;
+    private static final String[] TABS = {"Tournée", "Historique", "Stats", "Clients"};
+    private static final int[] TAB_ICONS = {R.drawable.ic_two_wheeler, R.drawable.ic_history, R.drawable.ic_bar_chart, R.drawable.ic_group};
 
     private static final class HttpException extends Exception {
         final int code;
@@ -105,15 +109,29 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private SharedPreferences prefs;
+    private Kit k;
+    private ScrollView scroll;
     private LinearLayout content;
+    private LinearLayout navBar;
     private TextView statusLine;
     private TextView tourTimer;
     private JSONObject data;          // réponse de ma_tournee.get_tours
-    private String tab = "tour";      // "tour", "history" ou "clients"
+    private int dataHash;             // calculé hors du fil principal : l'historique peut être long
+    private boolean fromCache = false;
+    private int tab = TOUR;
+    private int period = 0;           // totaux : jour, semaine, mois
+    private int statRange = 0;        // 7 jours, 30 jours, 12 mois
+    private int statMetric = 0;       // pourboires, arrêts, km, heures
+    private String month = "";        // mois affiché dans l'historique (« 2026-12 »)
+    private int clientSort = 0;       // nom, récents, pourboires
+    private int clientLimit = CLIENT_PAGE;
     private ClientBook clients = new ClientBook();
     private String clientQuery = "";
     private String lastSignature = "";
     private String pendingCsvExport;
+    private String pendingGpx;
+    private String pendingGpxName;
+    private String pendingCommand;
     private boolean busy = false;
     private boolean resumed = false;
     private Runnable pendingLocationAction;
@@ -131,41 +149,68 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
-        super.onCreate(state);
         prefs = getSharedPreferences("ma_tournee", MODE_PRIVATE);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
+        boolean dark = Kit.isDark(this, prefs);
+        setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        super.onCreate(state);
+        k = new Kit(this, dark);
+        if (state != null) {
+            tab = state.getInt("tab", TOUR);
+            period = state.getInt("period", 0);
+        }
 
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(BG);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        LinearLayout page = vertical();
-        page.setPadding(dp(16), dp(20), dp(16), dp(32));
-        scroll.addView(page);
-        frame.addView(scroll);
-        setContentView(frame);
-
-        LinearLayout header = horizontal();
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text("🛵 Ma tournée", 22, TEXT, true), weight());
-        header.addView(iconButton("⟳", v -> {
+        LinearLayout root = k.vertical();
+        root.setBackgroundColor(k.bg);
+        LinearLayout header = k.horizontal();
+        header.setPadding(k.dp(20), k.dp(8), k.dp(8), k.dp(8));
+        LinearLayout titles = k.vertical();
+        titles.addView(k.text("Ma tournée", 23, k.text, true));
+        statusLine = k.text("", 13, k.muted, false);
+        statusLine.setMaxLines(2);
+        titles.addView(statusLine);
+        header.addView(titles, Kit.weight());
+        header.addView(k.iconButton(R.drawable.ic_refresh, "Actualiser", k.text, () -> {
             flushOfflineQueue(false);
             refresh(true);
         }));
-        header.addView(iconButton("⚙", v -> showSettings(false)));
-        page.addView(header);
+        header.addView(k.iconButton(R.drawable.ic_settings, "Réglages", k.text, () -> showSettings(false)));
+        root.addView(header, Kit.fill());
 
-        statusLine = text("", 13, MUTED, false);
-        statusLine.setPadding(0, dp(6), 0, dp(6));
-        page.addView(statusLine);
+        scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        content = k.vertical();
+        content.setPadding(k.dp(16), k.dp(4), k.dp(16), k.dp(24));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(Kit.FILL, 0, 1));
 
-        content = vertical();
-        page.addView(content);
+        navBar = k.horizontal();
+        navBar.setPadding(k.dp(8), k.dp(2), k.dp(8), k.dp(2));
+        root.addView(k.divider());
+        root.addView(navBar, Kit.fill());
+        setContentView(root);
+        k.edgeToEdge(getWindow(), root);
 
+        // Rouvrir l'appli depuis les applis récentes ne rejoue pas l'ancien ordre.
+        if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) readCommand(getIntent());
         loadClients();
+        loadLastData();
         render(true);
+        updateShortcuts();
         if (url().isEmpty() || token().isEmpty()) showSettings(true);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
+        out.putInt("period", period);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readCommand(intent);
     }
 
     @Override
@@ -179,6 +224,14 @@ public class MainActivity extends Activity {
         }
         ui.postDelayed(autoRefresh, REFRESH_MS);
         ui.post(ticker);
+        ui.post(this::runPendingCommand);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (tab != TOUR) selectTab(TOUR);
+        else super.onBackPressed();
     }
 
     @Override
@@ -201,10 +254,6 @@ public class MainActivity extends Activity {
 
     private boolean canShowUi() {
         return !isFinishing() && !isDestroyed();
-    }
-
-    private void safeShow(AlertDialog dialog) {
-        if (canShowUi()) dialog.show();
     }
 
     private void registerNetworkCallback() {
@@ -253,6 +302,91 @@ public class MainActivity extends Activity {
             ui.postDelayed(this, 1000);
         }
     };
+
+    // ------------------------------------------------------------------ raccourcis et notification
+
+    /**
+     * Ordre reçu d'un raccourci ou de la notification. La clé tirée au hasard à l'installation
+     * empêche une autre appli de piloter la tournée à notre place.
+     */
+    private void readCommand(Intent intent) {
+        if (intent == null || !commandKey().equals(intent.getStringExtra("key"))) return;
+        pendingCommand = intent.getStringExtra("do");
+        intent.removeExtra("key");
+    }
+
+    private String commandKey() {
+        String key = prefs.getString("command_key", "");
+        if (key.isEmpty()) {
+            key = UUID.randomUUID().toString();
+            prefs.edit().putString("command_key", key).apply();
+        }
+        return key;
+    }
+
+    private Intent commandIntent(String what) {
+        return new Intent(this, MainActivity.class).setAction("fr.djangohome.matournee." + what)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("do", what).putExtra("key", commandKey());
+    }
+
+    private void runPendingCommand() {
+        String what = pendingCommand;
+        if (what == null || url().isEmpty() || token().isEmpty()) return;
+        pendingCommand = null;
+        selectTab("clients".equals(what) ? CLIENTS : TOUR);
+        if ("quick".equals(what)) quickDelivery();
+        else if ("stop".equals(what)) addStop();
+    }
+
+    /** Raccourcis de l'icône (appui long). */
+    private void updateShortcuts() {
+        ShortcutManager sm = getSystemService(ShortcutManager.class);
+        if (sm == null || prefs.getInt("shortcuts", 0) == 1) return;
+        String[][] all = {{"quick", "Livraison express"}, {"stop", "Ajouter un arrêt"}, {"clients", "Mes clients"}};
+        int[] icons = {R.drawable.ic_bolt, R.drawable.ic_location_on, R.drawable.ic_group};
+        List<ShortcutInfo> list = new ArrayList<>();
+        for (int i = 0; i < all.length; i++) {
+            list.add(new ShortcutInfo.Builder(this, all[i][0]).setShortLabel(all[i][1])
+                    .setIcon(k.launcherIcon(icons[i], 0xFFC2410C)).setIntent(commandIntent(all[i][0])).setRank(i).build());
+        }
+        try {
+            sm.setDynamicShortcuts(list);
+            prefs.edit().putInt("shortcuts", 1).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Notification pendant une tournée : chrono et ajout d'un arrêt sans chercher l'appli. */
+    private void updateNotification() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        JSONObject cur = current();
+        OffsetDateTime start = cur == null ? null : parseDateTime(cur.optString("start"));
+        if (start == null) { nm.cancel(1); return; }
+        nm.createNotificationChannel(new NotificationChannel("tour", "Tournée en cours", NotificationManager.IMPORTANCE_LOW));
+        nm.notify(1, new Notification.Builder(this, "tour")
+                .setSmallIcon(R.drawable.ic_two_wheeler)
+                .setColor(0xFFC2410C)
+                .setContentTitle("Tournée en cours")
+                .setContentText(plural(cur.optInt("stops"), "arrêt") + " · " + euros(cur.optDouble("tips")) + " de pourboires")
+                .setWhen(start.toInstant().toEpochMilli()).setShowWhen(true).setUsesChronometer(true)
+                .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(10 * 3600_000L)
+                .setContentIntent(command(0, "open"))
+                .addAction(new Notification.Action.Builder(null, "⚡ Express", command(1, "quick")).build())
+                .addAction(new Notification.Action.Builder(null, "＋ Arrêt", command(2, "stop")).build())
+                .build());
+    }
+
+    private PendingIntent command(int code, String what) {
+        return PendingIntent.getActivity(this, code, commandIntent(what), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void askNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || prefs.getBoolean("notif_asked", false)
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        prefs.edit().putBoolean("notif_asked", true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+    }
 
     // ------------------------------------------------------------------ réseau
 
@@ -354,38 +488,88 @@ public class MainActivity extends Activity {
                 final int synced = sentCount;
                 ui.post(() -> {
                     if (!canShowUi()) return;
-                    toast(synced + " action(s) hors ligne synchronisée(s)");
-                    if (refreshAfter) refresh(false);
+                    toast(synced > 1 ? synced + " actions hors ligne envoyées" : "Action hors ligne envoyée");
+                    if (refreshAfter) refresh(false, true);
                 });
             }
         });
     }
 
-    private void refresh(boolean manual) {
-        if (url().isEmpty() || token().isEmpty()) return;
-        if (manual) setStatus("Actualisation…", MUTED);
+    // ------------------------------------------------------------------ dernières données, pour l'ouverture hors ligne
+
+    private void saveLastData(JSONObject got) {
+        try {
+            JSONObject copy = new JSONObject();
+            JSONArray names = got.names();
+            for (int i = 0; names != null && i < names.length(); i++) {
+                String n = names.getString(i);
+                if (!"history".equals(n)) copy.put(n, got.get(n));
+            }
+            JSONArray history = got.optJSONArray("history"), kept = new JSONArray();
+            for (int i = 0; history != null && i < Math.min(CACHED_TOURS, history.length()); i++) {
+                JSONObject t = new JSONObject(history.getJSONObject(i).toString());
+                if (i > 4) t.remove("track");
+                kept.put(t);
+            }
+            SecureStore.putString(prefs, "last_data", copy.put("history", kept).toString());
+        } catch (Exception ignored) { }
+    }
+
+    private void loadLastData() {
+        String saved = SecureStore.getString(prefs, "last_data");
+        if (saved.isEmpty()) return;
+        try {
+            data = new JSONObject(saved);
+            fromCache = true;
+        } catch (Exception ignored) { }
+    }
+
+    /** Remplace les tournées récentes dans l'historique déjà chargé ; null s'il faut tout relire. */
+    private static JSONObject merge(JSONObject got, JSONObject known) {
+        JSONArray fresh = got.optJSONArray("history"), old = known.optJSONArray("history");
+        if (fresh == null || old == null || got.optInt("history_total") != known.optInt("history_total")) return null;
+        if (old.length() < fresh.length()) return null;
+        try {
+            JSONArray all = new JSONArray(fresh.toString());
+            for (int i = fresh.length(); i < old.length(); i++) all.put(old.get(i));
+            return got.put("history", all);
+        } catch (Exception e) { return null; }
+    }
+
+    private void refresh(boolean manual) { refresh(manual, manual); }
+
+    private void refresh(boolean manual, boolean full) {
+        if (url().isEmpty() || token().isEmpty() || io.isShutdown()) return;
+        if (manual) setStatus("Actualisation…", k.muted);
+        JSONObject known = full || fromCache ? null : data;
         io.execute(() -> {
             try {
-                JSONObject body = new JSONObject().put("limit", HISTORY_LIMIT);
-                JSONObject got = action("get_tours", body, true);
+                JSONObject got = known == null ? null
+                        : merge(action("get_tours", new JSONObject().put("limit", RECENT_LIMIT), true), known);
+                if (got == null) got = action("get_tours", new JSONObject().put("limit", HISTORY_LIMIT), true);
+                if (got == null) throw new HttpException(0, "Réponse vide : mets à jour l'intégration Ma tournée.");
+                boolean changed = known == null || !String.valueOf(got.opt("current")).equals(String.valueOf(known.opt("current")));
+                if (changed) saveLastData(got);
+                JSONObject result = got;
+                int hash = got.toString().hashCode();
                 int pending = OfflineQueue.size(prefs);
                 ui.post(() -> {
                     if (!canShowUi()) return;
-                    data = got;
-                    String status = "À jour · " + ZonedDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-                    if (pending > 0) {
-                        setStatus(status + " · " + pending + " en attente", WARNING);
-                    } else {
-                        setStatus(status, MUTED);
-                    }
+                    data = result;
+                    dataHash = hash;
+                    fromCache = false;
+                    String status = "À jour · " + ZonedDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+                    setStatus(pending > 0 ? status + " · " + pending + " en attente" : status, pending > 0 ? k.warn : k.muted);
                     render(manual);
+                    updateNotification();
                 });
             } catch (Exception e) {
                 int pending = OfflineQueue.size(prefs);
                 ui.post(() -> {
                     if (!canShowUi()) return;
-                    String extra = pending > 0 ? " (" + pending + " action(s) en attente)" : "";
-                    setStatus("Connexion impossible : " + e.getMessage() + extra, pending > 0 ? WARNING : ERROR);
+                    if (e instanceof java.io.IOException) {
+                        setStatus("Hors ligne" + (pending > 0 ? " · " + pending + waiting(pending) : " · dernières données connues"), k.warn);
+                    } else setStatus(e.getMessage(), k.bad);
                 });
             }
         });
@@ -397,7 +581,7 @@ public class MainActivity extends Activity {
 
     private void send(String service, JSONObject body, String success, Runnable onSuccess) {
         busy = true;
-        setStatus("Envoi…", MUTED);
+        setStatus("Envoi…", k.muted);
         io.execute(() -> {
             try {
                 action(service, body, false);
@@ -406,7 +590,7 @@ public class MainActivity extends Activity {
                     if (!canShowUi()) return;
                     if (onSuccess != null) onSuccess.run();
                     toast(success);
-                    refresh(false);
+                    refresh(false, true);
                 });
             } catch (Exception e) {
                 if (OfflineQueue.isQueueable(service) && isTransientFailure(e)) {
@@ -415,148 +599,223 @@ public class MainActivity extends Activity {
                         busy = false;
                         if (!canShowUi()) return;
                         if (onSuccess != null) onSuccess.run();
-                        setStatus("Hors ligne · " + queued + " action(s) en file d'attente", WARNING);
-                        toast("Hors ligne : action mise en file d'attente (" + queued + ")");
+                        applyOffline(service, body);
+                        if (data != null) saveLastData(data);
+                        setStatus("Hors ligne · " + queued + waiting(queued), k.warn);
+                        toast("Hors ligne : action gardée pour plus tard");
+                        render(true);
+                        updateNotification();
                     });
-                } else {
-                    ui.post(() -> {
-                        busy = false;
-                        if (!canShowUi()) return;
-                        setStatus(e.getMessage(), ERROR);
-                        toast(e.getMessage());
-                    });
-                }
+                } else failed(e);
             }
+        });
+    }
+
+    private void failed(Exception e) {
+        ui.post(() -> {
+            busy = false;
+            if (!canShowUi()) return;
+            String message = e instanceof java.io.IOException ? "Pas de réseau : rien n'a été enregistré" : String.valueOf(e.getMessage());
+            setStatus(message, k.bad);
+            toast(message);
+        });
+    }
+
+    /** Montre tout de suite l'effet d'une action gardée hors ligne. */
+    private void applyOffline(String service, JSONObject body) {
+        try {
+            if (data == null) data = new JSONObject();
+            JSONObject cur = current();
+            if ("end_tour".equals(service)) { data.put("current", JSONObject.NULL); return; }
+            String now = OffsetDateTime.now().toString();
+            if (cur == null) {
+                cur = new JSONObject().put("start", now).put("distance_km", 0).put("stops", 0).put("tips", 0).put("deliveries", new JSONArray());
+                data.put("current", cur).put("manual", true);
+            }
+            if ("add_stop".equals(service)) {
+                JSONObject stop = new JSONObject(body.toString()).put("time", now).put("waiting", true);
+                if (cur.optJSONArray("deliveries") == null) cur.put("deliveries", new JSONArray());
+                cur.getJSONArray("deliveries").put(stop);
+                cur.put("stops", cur.optInt("stops") + 1).put("tips", cur.optDouble("tips", 0) + body.optDouble("tip", 0));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /**
+     * Modifie une tournée de l'historique. Home Assistant la désigne par son rang : on relit
+     * l'historique juste avant pour ne jamais toucher une autre tournée si une nouvelle s'est terminée.
+     */
+    private void changeTour(JSONObject tour, int stopIndex, String service, JSONObject body, String success) {
+        busy = true;
+        setStatus("Envoi…", k.muted);
+        io.execute(() -> {
+            try {
+                JSONObject fresh = action("get_tours", new JSONObject().put("limit", HISTORY_LIMIT), true);
+                JSONObject target = null;
+                int index = -1;
+                JSONObject cur = fresh.optJSONObject("current");
+                if (cur != null && cur.optString("start").equals(tour.optString("start"))) target = cur;
+                JSONArray history = fresh.optJSONArray("history");
+                for (int i = 0; target == null && history != null && i < history.length(); i++) {
+                    if (history.getJSONObject(i).optString("start").equals(tour.optString("start"))) {
+                        target = history.getJSONObject(i);
+                        index = i;
+                    }
+                }
+                if (target == null) throw new HttpException(0, "Cette tournée n'existe plus dans Home Assistant.");
+                if (stopIndex >= 0) {
+                    String time = tour.getJSONArray("deliveries").getJSONObject(stopIndex).optString("time");
+                    JSONArray stops = target.optJSONArray("deliveries");
+                    int at = -1;
+                    for (int i = 0; stops != null && i < stops.length(); i++) if (stops.getJSONObject(i).optString("time").equals(time)) at = i;
+                    if (at < 0) throw new HttpException(0, "Cet arrêt n'existe plus dans Home Assistant.");
+                    body.put("stop_index", at);
+                }
+                if (index >= 0) {
+                    if ("reclassify_last_tour".equals(service)) {
+                        if (index != 0) throw new HttpException(0, "Seule la dernière tournée peut devenir un trajet.");
+                    } else body.put("tour_index", index);
+                }
+                action(service, body, false);
+                ui.post(() -> {
+                    busy = false;
+                    if (!canShowUi()) return;
+                    toast(success);
+                    refresh(false, true);
+                });
+            } catch (Exception e) { failed(e); }
         });
     }
 
     // ------------------------------------------------------------------ commandes
 
     private void startTour() {
+        askNotifications();
         withLocation(loc -> {
             try {
                 JSONObject body = new JSONObject();
                 if (loc != null) body.put("latitude", loc.getLatitude()).put("longitude", loc.getLongitude());
-                send("start_tour", body, "▶ Tournée démarrée");
+                send("start_tour", body, "Tournée démarrée");
             } catch (Exception e) { toast(e.getMessage()); }
         });
     }
 
     private void endTour() {
         JSONObject cur = current();
-        String summary = cur == null ? "" : "\n\n" + km(cur.optDouble("distance_km")) + " · "
-                + cur.optInt("stops") + " arrêt(s) · " + elapsed(cur.optString("start"));
-        safeShow(new AlertDialog.Builder(this)
-                .setTitle("Terminer la tournée ?")
-                .setMessage("Elle sera rangée dans l'historique." + summary)
-                .setPositiveButton("Terminer", (d, w) -> send("end_tour", new JSONObject(), "■ Tournée terminée"))
-                .setNegativeButton("Annuler", null)
-                .create());
+        String summary = cur == null ? "" : elapsed(cur.optString("start")) + " · " + km(cur.optDouble("distance_km")) + " · "
+                + plural(cur.optInt("stops"), "arrêt") + " · " + euros(cur.optDouble("tips")) + " de pourboires\n\n";
+        Sheet.confirm(k, "Terminer la tournée ?", summary + "Elle sera rangée dans l'historique.", "Terminer", false,
+                () -> send("end_tour", new JSONObject(), "Tournée terminée"));
     }
 
     private void addStop() {
-        withLocation(this::stopDialog);
+        if (!busy) withLocation(loc -> stopSheet(loc, null, -1));
     }
 
-    private void stopDialog(Location loc) {
+    /** Un appui = une livraison avec la position ; le reste se complète plus tard dans la liste. */
+    private void quickDelivery() {
+        if (busy) return;
+        askNotifications();
+        withLocation(loc -> {
+            try {
+                JSONObject body = new JSONObject().put("kind", KINDS[0]);
+                if (loc != null) body.put("latitude", loc.getLatitude()).put("longitude", loc.getLongitude()).put("gps_accuracy", Math.round(loc.getAccuracy()));
+                send("add_stop", body, "Livraison enregistrée" + (loc == null ? " (sans position du téléphone)" : ""));
+            } catch (Exception e) { toast(e.getMessage()); }
+        });
+    }
+
+    /** Ajout d'un arrêt, ou modification si tour n'est pas null. */
+    private void stopSheet(Location loc, JSONObject tour, int index) {
         if (!canShowUi()) return;
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), 0);
+        JSONObject old = tour == null ? null : tour.optJSONArray("deliveries").optJSONObject(index);
+        Sheet s = new Sheet(k, old == null ? "Ajouter un arrêt" : "Modifier l'arrêt");
+        if (old == null) s.body.addView(k.text(loc != null
+                ? String.format(FR, "Position du téléphone, à %d m près", Math.round(loc.getAccuracy()))
+                : "Téléphone non localisé : la position du traceur sera utilisée", 13.5f, k.muted, false));
+        k.space(s.body, 10);
+        String[] kind = {old == null ? KINDS[0] : old.optString("kind", KINDS[0])};
+        int selected = KINDS.length - 1;
+        for (int i = 0; i < KINDS.length; i++) if (KINDS[i].equalsIgnoreCase(kind[0])) selected = i;
+        s.body.addView(k.liveChips(KINDS, selected, i -> kind[0] = KINDS[i]));
 
-        TextView where = text(loc != null
-                ? String.format(FR, "📍 Position du téléphone (± %d m)", Math.round(loc.getAccuracy()))
-                : "📍 Téléphone non localisé : la position du traceur sera utilisée", 13, MUTED, false);
-        where.setPadding(0, 0, 0, dp(8));
-        box.addView(where);
-
-        String[] kind = {KINDS[0]};
-        LinearLayout kinds = horizontal();
-        Button[] kindButtons = new Button[KINDS.length];
-        for (int i = 0; i < KINDS.length; i++) {
-            final String k = KINDS[i];
-            Button b = pill(k, i == 0);
-            kindButtons[i] = b;
-            b.setOnClickListener(v -> {
-                kind[0] = k;
-                for (Button other : kindButtons) {
-                    boolean sel = other.getText().toString().equals(k);
-                    other.setTextColor(sel ? ON_PRIMARY : TEXT);
-                    other.setBackground(round(sel ? PRIMARY : CARD_2, 22));
-                }
-            });
-            LinearLayout.LayoutParams lp = wrap();
-            lp.setMargins(0, 0, dp(6), dp(6));
-            kinds.addView(b, lp);
-        }
-        android.widget.HorizontalScrollView kindScroll = new android.widget.HorizontalScrollView(this);
-        kindScroll.addView(kinds);
-        box.addView(kindScroll);
-
-        EditText name = input("Nom, client ou n° de commande");
-        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         // Client du carnet (facultatif) : son pourboire s'ajoute à son historique sur le téléphone.
         String[] clientId = {null};
-        TextView clientInfo = text("", 13, PRIMARY, false);
-        clientInfo.setVisibility(View.GONE);
-        Button pick = bigButton("👤  Choisir un client", CARD_2, TEXT);
-        pick.setOnClickListener(v -> pickClient(c -> {
-            clientId[0] = c.optString("id");
-            name.setText(c.optString("name"));
-            pick.setText("👤  " + c.optString("name"));
-            String info = clientInfo(c);
-            clientInfo.setText(info);
-            clientInfo.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
+        EditText[] nameField = {null};
+        if (old == null) {
+            TextView info = k.text("", 14, k.text, false);
+            info.setPadding(k.dp(4), k.dp(8), 0, 0);
+            info.setVisibility(View.GONE);
+            ClientCallback chosen = c -> {
+                clientId[0] = c.optString("id");
+                nameField[0].setText(c.optString("name"));
+                String text = clientInfo(c);
+                info.setText(text);
+                info.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+            };
+            k.space(s.body, 12);
+            List<JSONObject> near = loc == null ? new ArrayList<>() : clients.near(loc.getLatitude(), loc.getLongitude(), NEARBY_M);
+            if (!near.isEmpty()) {
+                TextView t = k.text(near.size() == 1 ? "Déjà livré ici" : "Déjà livrés ici", 13, k.muted, true);
+                t.setPadding(k.dp(4), 0, 0, k.dp(6));
+                s.body.addView(t);
+                String[] names = new String[Math.min(4, near.size())];
+                for (int i = 0; i < names.length; i++) names[i] = near.get(i).optString("name");
+                s.body.addView(k.liveChips(names, -1, i -> chosen.done(near.get(i))));
+                k.space(s.body, 8);
+            }
+            s.body.addView(k.button(R.drawable.ic_person, "Choisir dans mes clients", Kit.TONAL, () -> pickClient(chosen)), Kit.fill());
+            s.body.addView(info);
+        }
+        EditText name = k.field(s.body, "Nom, client ou n° de commande", old == null ? null : old.optString("name"), Sheet.TEXT);
+        nameField[0] = name;
+        EditText tip = k.field(s.body, "Pourboire (€)", old != null && old.optDouble("tip", 0) > 0 ? plain(old.optDouble("tip")) : null, Sheet.DECIMAL);
+        k.space(s.body, 8);
+        String[] amounts = {"1 €", "2 €", "3 €", "5 €", "10 €"};
+        s.body.addView(k.chips(amounts, -1, i -> {
+            tip.setText(amounts[i].replace(" €", ""));
+            tip.setSelection(tip.length());
         }));
-        box.addView(pick, matchWrap());
-        box.addView(clientInfo);
-        EditText note = input("Note : remarque, commande…");
-        note.setSingleLine(false);
-        note.setMinLines(2);
-        note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        EditText tip = input("Pourboire");
-        tip.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        box.addView(name);
-        box.addView(note);
-        box.addView(tip);
+        EditText note = k.field(s.body, "Note", old == null ? null : old.optString("note"), Sheet.LONG_TEXT);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Ajouter un arrêt")
-                .setView(box)
-                .setPositiveButton("Enregistrer", null)
-                .setNegativeButton("Annuler", null)
-                .create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        Runnable save = () -> {
             try {
-                JSONObject body = new JSONObject();
-                if (loc != null) {
-                    body.put("latitude", loc.getLatitude())
-                        .put("longitude", loc.getLongitude())
-                        .put("gps_accuracy", Math.round(loc.getAccuracy()));
-                }
-                body.put("kind", kind[0]);
-                String n = name.getText().toString().trim();
-                String t = note.getText().toString().trim();
+                String n = name.getText().toString().trim(), t = note.getText().toString().trim();
                 String p = tip.getText().toString().trim().replace(',', '.');
+                double value = 0;
+                if (!p.isEmpty()) {
+                    try { value = Double.parseDouble(p); } catch (NumberFormatException e) { tip.setError("Nombre invalide"); return; }
+                }
+                JSONObject body = new JSONObject().put("kind", kind[0]);
+                if (old != null) {
+                    // Un champ vidé doit l'être aussi dans Home Assistant.
+                    changeTour(tour, index, "edit_stop", body.put("name", n).put("note", t).put("tip", value), "Arrêt modifié");
+                    s.dialog.dismiss();
+                    return;
+                }
+                if (loc != null) body.put("latitude", loc.getLatitude()).put("longitude", loc.getLongitude()).put("gps_accuracy", Math.round(loc.getAccuracy()));
                 if (!n.isEmpty()) body.put("name", n);
                 if (!t.isEmpty()) body.put("note", t);
-                double given = 0;
-                if (!p.isEmpty()) {
-                    double value;
-                    try { value = Double.parseDouble(p); } catch (NumberFormatException e) { tip.setError("Nombre invalide"); return; }
-                    if (value < 0) { tip.setError("Positif"); return; }
-                    body.put("tip", value);
-                    given = value;
-                }
-                dialog.dismiss();
-                final double tipValue = given;
+                if (value > 0) body.put("tip", value);
+                s.dialog.dismiss();
+                final double tipValue = value;
                 final String when = OffsetDateTime.now().toString();
-                send("add_stop", body, "＋ Arrêt enregistré", clientId[0] == null ? null : () -> {
-                    try { clients.addVisit(clientId[0], when, tipValue); } catch (Exception e) { toast(e.getMessage()); }
+                send("add_stop", body, "Arrêt enregistré", clientId[0] == null ? null : () -> {
+                    try {
+                        clients.addVisit(clientId[0], when, tipValue);
+                        if (loc != null && loc.getAccuracy() <= 50) clients.place(clientId[0], loc.getLatitude(), loc.getLongitude());
+                    } catch (Exception e) { toast(e.getMessage()); }
                     saveClients();
                 });
             } catch (Exception e) { toast(e.getMessage()); }
-        }));
-        safeShow(dialog);
+        };
+        if (old == null) s.footer(k.button(R.drawable.ic_check, "Enregistrer l'arrêt", Kit.PRIMARY, save));
+        else s.footer(k.button(R.drawable.ic_delete, "Supprimer", Kit.DANGER, () -> Sheet.confirm(k, "Supprimer cet arrêt ?",
+                "Son pourboire sera aussi retiré des totaux.", "Supprimer", true, () -> {
+                    s.dialog.dismiss();
+                    changeTour(tour, index, "delete_stop", new JSONObject(), "Arrêt supprimé");
+                })), k.button(R.drawable.ic_check, "Enregistrer", Kit.PRIMARY, save));
+        s.show();
     }
 
     // ------------------------------------------------------------------ affichage
@@ -565,257 +824,493 @@ public class MainActivity extends Activity {
         return data == null ? null : data.optJSONObject("current");
     }
 
+    private JSONArray history() {
+        JSONArray h = data == null ? null : data.optJSONArray("history");
+        return h == null ? new JSONArray() : h;
+    }
+
     private String signature() {
-        return tab + "|" + (data == null ? "" : data.toString().hashCode()) + "|" + LocalDate.now();
+        return tab + "|" + dataHash + "|" + OfflineQueue.size(prefs) + "|" + LocalDate.now();
+    }
+
+    private void selectTab(int index) {
+        tab = index;
+        clientLimit = CLIENT_PAGE;
+        scroll.scrollTo(0, 0);
+        render(true);
     }
 
     private void render(boolean force) {
         String sig = signature();
         // L'onglet Clients ne dépend pas de Home Assistant : ne pas couper une recherche en cours.
-        if (!force && (sig.equals(lastSignature) || "clients".equals(tab))) return;
+        if (!force && (sig.equals(lastSignature) || tab == CLIENTS)) return;
         lastSignature = sig;
+        int y = scroll.getScrollY();
         content.removeAllViews();
         tourTimer = null;
+        k.nav(navBar, TAB_ICONS, TABS, tab, this::selectTab);
 
-        LinearLayout tabs = horizontal();
-        Button t1 = pill("Tournée", "tour".equals(tab));
-        Button t2 = pill("Historique" + (data == null ? "" : " (" + data.optInt("history_total") + ")"), "history".equals(tab));
-        Button t3 = pill("Clients (" + clients.size() + ")", "clients".equals(tab));
-        t3.setOnClickListener(v -> { tab = "clients"; render(true); });
-        t1.setOnClickListener(v -> { tab = "tour"; render(true); });
-        t2.setOnClickListener(v -> { tab = "history"; render(true); });
-        LinearLayout.LayoutParams lp = wrap();
-        lp.setMargins(0, 0, dp(8), 0);
-        tabs.addView(t1, lp);
-        tabs.addView(t2, lp);
-        tabs.addView(t3, wrap());
-        android.widget.HorizontalScrollView tabScroll = new android.widget.HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.addView(tabs);
-        content.addView(tabScroll);
-        space(12);
+        int waiting = OfflineQueue.size(prefs);
+        if (waiting > 0 && tab != CLIENTS) {
+            LinearLayout banner = k.horizontal();
+            banner.setPadding(k.dp(14), k.dp(10), k.dp(10), k.dp(10));
+            banner.setBackground(k.round(Kit.alpha(k.warn, 0x26), 18));
+            LinearLayout col = k.vertical();
+            col.addView(k.text(waiting + waiting(waiting) + " de réseau", 14, k.text, true));
+            col.addView(k.text("Home Assistant notera l'heure de l'envoi.", 12.5f, k.muted, false));
+            banner.addView(col, Kit.weight());
+            banner.addView(k.small("Envoyer", k.warn, () -> flushOfflineQueue(true)));
+            content.addView(banner, Kit.fill());
+            space(12);
+        }
 
-        if ("clients".equals(tab)) renderClients();
-        else if (data == null) content.addView(text("En attente de Home Assistant…", 14, MUTED, false));
-        else if ("history".equals(tab)) renderHistory();
+        if (tab == CLIENTS) renderClients();
+        else if (data == null) {
+            boolean ready = !url().isEmpty() && !token().isEmpty();
+            content.addView(k.empty(R.drawable.ic_two_wheeler, ready ? "En attente de Home Assistant" : "Bienvenue",
+                    ready ? "Les tournées s'afficheront dès que la connexion sera établie." : "Connecte l'appli à ton Home Assistant dans les réglages."), Kit.fill());
+        } else if (tab == HISTORY) renderHistory();
+        else if (tab == STATS) renderStats();
         else renderTour();
+        scroll.post(() -> scroll.scrollTo(0, y));
     }
+
+    // ------------------------------------------------------------------ onglet Tournée
 
     private void renderTour() {
         JSONObject cur = current();
-        LinearLayout card = card();
         if (cur != null) {
-            LinearLayout top = horizontal();
-            top.setGravity(Gravity.CENTER_VERTICAL);
-            top.addView(text(data.optBoolean("manual") ? "🟠 Tournée en cours" : "🟠 Tournée en cours (GPS)", 16, TEXT, true), weight());
-            tourTimer = text(elapsed(cur.optString("start")), 22, PRIMARY, true);
-            top.addView(tourTimer);
-            card.addView(top);
-            card.addView(text("Depuis " + time(cur.optString("start")), 13, MUTED, false));
-            space(card, 10);
-            LinearLayout row = horizontal();
-            row.addView(stat(km(cur.optDouble("distance_km")), "parcourus"), weight());
-            row.addView(gap());
-            row.addView(stat(String.valueOf(cur.optInt("stops")), "arrêts"), weight());
-            row.addView(gap());
-            row.addView(stat(euros(cur.optDouble("tips")), "pourboires"), weight());
-            card.addView(row);
-            space(card, 12);
-            Button add = bigButton("＋  Ajouter un arrêt", PRIMARY, ON_PRIMARY);
-            add.setOnClickListener(v -> addStop());
-            card.addView(add, matchWrap());
-            space(card, 8);
-            Button end = bigButton("■  Terminer la tournée", CARD_2, DANGER);
-            end.setOnClickListener(v -> endTour());
-            card.addView(end, matchWrap());
+            double hours = hoursSince(cur.optString("start"));
+            LinearLayout c = k.heroCard();
+            LinearLayout head = k.horizontal();
+            head.addView(k.text(data.optBoolean("manual") ? "Tournée en cours" : "Tournée détectée par le GPS", 15, k.onHero, true), Kit.weight());
+            head.addView(k.text("depuis " + time(cur.optString("start")), 13.5f, Kit.alpha(k.onHero, 0xD9), false));
+            c.addView(head);
+            tourTimer = k.digits(elapsed(cur.optString("start")), 52, k.onHero);
+            tourTimer.setPadding(0, k.dp(4), 0, k.dp(8));
+            c.addView(tourTimer);
+            c.addView(k.row(k.figure(km(cur.optDouble("distance_km")), "parcourus", k.onHero),
+                    k.figure(String.valueOf(cur.optInt("stops")), "arrêts", k.onHero),
+                    k.figure(euros(cur.optDouble("tips")), "pourboires", k.onHero)), Kit.fill());
+            if (hours >= 0.25 && cur.optInt("stops") > 0) {
+                TextView pace = k.text(String.format(FR, "%.1f arrêts/h · %s/h de pourboires", cur.optInt("stops") / hours, euros(round2(cur.optDouble("tips", 0) / hours))),
+                        13.5f, Kit.alpha(k.onHero, 0xE6), false);
+                pace.setPadding(0, k.dp(10), 0, 0);
+                c.addView(pace);
+            }
+            k.space(c, 16);
+            c.addView(k.button(R.drawable.ic_bolt, "Livraison express", Kit.HERO, this::quickDelivery), Kit.fill());
+            k.space(c, 8);
+            c.addView(k.row(k.button(R.drawable.ic_add, "Arrêt détaillé", Kit.HERO_TONAL, this::addStop),
+                    k.button(R.drawable.ic_stop, "Terminer", Kit.HERO_TONAL, this::endTour)), Kit.fill());
+            content.addView(c, Kit.fill());
         } else {
-            card.addView(text("Pas de tournée en cours", 16, TEXT, true));
-            card.addView(text("Démarre-la ici, ou laisse le GPS du scooter la détecter.", 13, MUTED, false));
-            space(card, 12);
-            Button start = bigButton("▶  Démarrer une tournée", PRIMARY, ON_PRIMARY);
-            start.setOnClickListener(v -> startTour());
-            card.addView(start, matchWrap());
-            space(card, 8);
-            Button add = bigButton("＋  Ajouter un arrêt (démarre la tournée)", CARD_2, TEXT);
-            add.setOnClickListener(v -> addStop());
-            card.addView(add, matchWrap());
+            LinearLayout c = k.card();
+            LinearLayout head = k.horizontal();
+            head.addView(k.badge(R.drawable.ic_two_wheeler, k.accent));
+            LinearLayout col = k.vertical();
+            col.setPadding(k.dp(14), 0, 0, 0);
+            col.addView(k.text("Prêt à partir", 18, k.text, true));
+            col.addView(k.text("Démarre ici, ou laisse le GPS du scooter détecter le départ.", 13.5f, k.muted, false));
+            head.addView(col, Kit.weight());
+            c.addView(head);
+            k.space(c, 16);
+            c.addView(k.button(R.drawable.ic_play_arrow, "Démarrer une tournée", Kit.PRIMARY, this::startTour), Kit.fill());
+            k.space(c, 8);
+            c.addView(k.row(k.button(R.drawable.ic_bolt, "Livraison", Kit.TONAL, this::quickDelivery),
+                    k.button(R.drawable.ic_add, "Arrêt détaillé", Kit.TONAL, this::addStop)), Kit.fill());
+            content.addView(c, Kit.fill());
         }
-        content.addView(card);
+
+        JSONObject today = data.optJSONObject("today");
+        double goalTips = number(prefs.getString("goal_tips", "")), goalStops = number(prefs.getString("goal_stops", ""));
+        if (goalTips > 0 || goalStops > 0) {
+            // Les totaux du jour de Home Assistant comptent déjà la tournée en cours.
+            content.addView(k.section("Objectif du jour", "Modifier", () -> showSettings(false)));
+            LinearLayout c = k.card();
+            if (goalTips > 0) goal(c, "Pourboires", today == null ? 0 : today.optDouble("tips", 0), goalTips, true);
+            if (goalStops > 0) {
+                if (goalTips > 0) k.space(c, 16);
+                goal(c, "Arrêts", today == null ? 0 : today.optInt("stops"), goalStops, false);
+            }
+            content.addView(c, Kit.fill());
+        }
 
         if (cur != null) {
+            RouteMap map = map(cur, 200);
+            if (map != null) {
+                content.addView(k.section("Trajet", null, null));
+                content.addView(map, Kit.fill());
+            }
             JSONArray stops = cur.optJSONArray("deliveries");
             if (stops != null && stops.length() > 0) {
-                space(16);
-                content.addView(sectionTitle("Arrêts de la tournée"));
-                LinearLayout list = card();
+                content.addView(k.section("Arrêts de la tournée", null, null));
+                LinearLayout list = k.card();
+                list.setPadding(k.dp(16), k.dp(8), k.dp(8), k.dp(8));
                 for (int i = stops.length() - 1; i >= 0; i--) {
-                    list.addView(stopRow(stops.optJSONObject(i), i > 0));
+                    if (i < stops.length() - 1) list.addView(k.divider());
+                    list.addView(stopRow(cur, i));
                 }
-                content.addView(list);
+                content.addView(list, Kit.fill());
             }
         }
 
-        space(16);
-        content.addView(sectionTitle("Aujourd'hui"));
-        content.addView(totalsRow(data.optJSONObject("today"), false));
-        space(16);
-        content.addView(sectionTitle("Cette semaine"));
-        content.addView(totalsRow(data.optJSONObject("week"), true));
-        JSONObject month = data.optJSONObject("month");  // Ma tournée 1.5.0 ou plus
-        if (month != null) {
-            space(16);
-            content.addView(sectionTitle("Ce mois-ci"));
-            content.addView(totalsRow(month, true));
+        content.addView(k.section("Totaux", "Statistiques", () -> selectTab(STATS)));
+        String[] keys = {"today", "week", "month"};
+        content.addView(k.segmented(new String[]{"Aujourd'hui", "Semaine", "Mois"}, period, i -> { period = i; render(true); }), Kit.fill());
+        space(10);
+        JSONObject t = data.optJSONObject(keys[period]);
+        if (t == null) {
+            content.addView(k.text("Mets à jour l'intégration Ma tournée (1.5.0 ou plus) pour ce total.", 14, k.muted, false));
+            return;
+        }
+        content.addView(k.row(k.stat(R.drawable.ic_euro, euros(t.optDouble("tips", 0)), "pourboires", k.good),
+                k.stat(R.drawable.ic_location_on, String.valueOf(t.optInt("stops")), t.optInt("tours") > 1 ? "arrêts en " + t.optInt("tours") + " tournées" : "arrêts", k.accent)), Kit.fill());
+        space(8);
+        content.addView(k.row(k.stat(R.drawable.ic_route, km(t.optDouble("distance_km")), "en tournée", k.accent),
+                k.stat(R.drawable.ic_schedule, duration((long) (t.optDouble("minutes", 0) * 60)), "dehors", k.warn)), Kit.fill());
+        if (t.optDouble("commute_distance_km", 0) > 0) {
             space(8);
-            LinearLayout tips = horizontal();
-            tips.addView(stat(euros(month.optDouble("tips")), "pourboires du mois"), weight());
-            content.addView(tips);
+            content.addView(k.text("+ " + km(t.optDouble("commute_distance_km")) + " de trajets maison ↔ travail", 13.5f, k.muted, false));
         }
     }
 
-    private View totalsRow(JSONObject t, boolean hours) {
-        if (t == null) t = new JSONObject();
-        LinearLayout row = horizontal();
-        row.addView(stat(km(t.optDouble("distance_km")), "en tournée"), weight());
-        row.addView(gap());
-        double minutes = t.optDouble("minutes", 0);
-        row.addView(stat(hours ? String.format(FR, "%.1f h", minutes / 60) : duration((long) (minutes * 60)), "dehors"), weight());
-        row.addView(gap());
-        row.addView(stat(String.valueOf(t.optInt("stops")), "arrêts"), weight());
-        row.addView(gap());
-        row.addView(stat(String.valueOf(t.optInt("tours")), "tournées"), weight());
+    private void goal(LinearLayout parent, String label, double value, double goal, boolean money) {
+        LinearLayout l = k.horizontal();
+        l.addView(k.text(label, 15, k.text, true), Kit.weight());
+        l.addView(k.digits((money ? euros(value) : plain(value)) + " / " + (money ? euros(goal) : plain(goal)), 15, value >= goal ? k.good : k.text));
+        parent.addView(l);
+        k.space(parent, 8);
+        parent.addView(k.progress(value / goal, value >= goal ? k.good : k.accent, k.surface2), Kit.fill());
+        if (value >= goal) {
+            TextView t = k.text("Objectif atteint, bravo !", 13, k.good, true);
+            t.setPadding(0, k.dp(6), 0, 0);
+            parent.addView(t);
+        }
+    }
+
+    /** Plan de la tournée, arrêts numérotés ; null s'il n'y a aucune position. */
+    private RouteMap map(JSONObject t, int height) {
+        List<RouteMap.Pin> pins = new ArrayList<>();
+        JSONArray stops = t.optJSONArray("deliveries");
+        for (int i = 0; stops != null && i < stops.length(); i++) {
+            JSONObject s = stops.optJSONObject(i);
+            if (s != null && !s.isNull("latitude") && !s.isNull("longitude"))
+                pins.add(new RouteMap.Pin(s.optDouble("latitude"), s.optDouble("longitude"), String.valueOf(i + 1)));
+        }
+        JSONArray track = t.optJSONArray("track");
+        if ((track == null || track.length() < 2) && pins.isEmpty()) return null;
+        return new RouteMap(k, track, pins, height, prefs.getBoolean("map_tiles", true));
+    }
+
+    private View stopRow(JSONObject tour, int index) {
+        JSONObject s = tour.optJSONArray("deliveries").optJSONObject(index);
+        LinearLayout row = k.horizontal();
+        row.setPadding(0, k.dp(8), 0, k.dp(8));
+        String kind = s.optString("kind");
+        row.addView(k.badge(kindIcon(kind), k.accent));
+        LinearLayout col = k.vertical();
+        col.setPadding(k.dp(12), 0, k.dp(6), 0);
+        String title = s.optString("name").isEmpty() ? (kind.isEmpty() ? "Arrêt" : kind) : s.optString("name");
+        col.addView(k.text(title, 15.5f, k.text, true));
+        col.addView(k.text("N° " + (index + 1) + " · " + time(s.optString("time")) + (s.optBoolean("waiting") ? " · en attente d'envoi" : ""), 13, k.muted, false));
+        if (!s.optString("note").isEmpty()) col.addView(k.text(s.optString("note"), 13.5f, k.muted, false));
+        row.addView(col, Kit.weight());
+        if (s.optDouble("tip", 0) > 0) row.addView(k.digits("+" + euros(s.optDouble("tip")), 15, k.good));
+        if (!s.isNull("latitude") && s.has("latitude")) {
+            row.addView(k.iconButton(R.drawable.ic_map, "Voir " + title + " sur la carte", k.muted,
+                    () -> openMap(s.optDouble("latitude"), s.optDouble("longitude"), title)));
+        }
+        if (!s.optBoolean("waiting")) k.tap(col, "Modifier " + title, () -> stopSheet(null, tour, index));
         return row;
     }
 
+    // ------------------------------------------------------------------ onglet Historique
+
     private void renderHistory() {
-        JSONArray history = data.optJSONArray("history");
-        if (history == null || history.length() == 0) {
-            LinearLayout empty = card();
-            empty.addView(text("Aucune tournée terminée pour l'instant.", 14, MUTED, false));
-            content.addView(empty);
+        JSONArray history = history();
+        if (history.length() == 0) {
+            content.addView(k.empty(R.drawable.ic_history, "Aucune tournée terminée", "Tes tournées apparaîtront ici avec leur plan, leurs arrêts et les pourboires."), Kit.fill());
             return;
         }
-
-        // Résumé de tout l'historique chargé.
-        double totalKm = 0, totalTips = 0, totalMin = 0;
-        int totalStops = 0;
+        List<String> months = new ArrayList<>();
         for (int i = 0; i < history.length(); i++) {
-            JSONObject t = history.optJSONObject(i);
-            totalKm += t.optDouble("distance_km", 0);
-            totalTips += t.optDouble("tips", 0);
-            totalMin += t.optDouble("duration_min", 0);
-            totalStops += t.optInt("stops");
+            LocalDate d = localDate(history.optJSONObject(i).optString("start"));
+            String key = d == null ? "" : d.toString().substring(0, 7);
+            if (!key.isEmpty() && !months.contains(key)) months.add(key);
         }
-        LinearLayout sum = horizontal();
-        sum.addView(stat(km(totalKm), history.length() + " tournées"), weight());
-        sum.addView(gap());
-        sum.addView(stat(String.valueOf(totalStops), "arrêts"), weight());
-        sum.addView(gap());
-        sum.addView(stat(String.format(FR, "%.0f h", totalMin / 60), "dehors"), weight());
-        sum.addView(gap());
-        sum.addView(stat(euros(totalTips), "pourboires"), weight());
-        content.addView(sum);
-        space(10);
-        Button export = bigButton("⇪  Exporter toutes les données (CSV)", CARD_2, TEXT);
-        export.setOnClickListener(v -> exportCsv(history));
-        content.addView(export, matchWrap());
-        space(16);
+        if (!months.contains(month)) month = months.isEmpty() ? "" : months.get(0);
+        String[] labels = new String[months.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = capitalize(LocalDate.parse(months.get(i) + "-01").format(DateTimeFormatter.ofPattern("MMM yyyy", FR)));
+        content.addView(k.chips(labels, months.indexOf(month), i -> { month = months.get(i); render(true); }));
+        space(12);
 
-        LocalDate day = null;
-        LinearLayout group = null;
+        double km = 0, tips = 0, minutes = 0;
+        int stops = 0, tours = 0;
+        List<JSONObject> shown = new ArrayList<>();
         for (int i = 0; i < history.length(); i++) {
             JSONObject t = history.optJSONObject(i);
             LocalDate d = localDate(t.optString("start"));
-            if (group == null || d == null || !d.equals(day)) {
+            if (d == null || !d.toString().startsWith(month)) continue;
+            shown.add(t);
+            tours++;
+            km += t.optDouble("distance_km", 0);
+            tips += t.optDouble("tips", 0);
+            minutes += t.optDouble("duration_min", 0);
+            stops += t.optInt("stops");
+        }
+        LinearLayout sum = k.card();
+        sum.addView(k.row(k.figure(String.valueOf(tours), tours > 1 ? "tournées" : "tournée", k.text), k.figure(euros(tips), "pourboires", k.text), k.figure(String.valueOf(stops), "arrêts", k.text)), Kit.fill());
+        k.space(sum, 12);
+        sum.addView(k.row(k.figure(km(km), "parcourus", k.text), k.figure(String.format(FR, "%.0f h", minutes / 60), "dehors", k.text), new View(this)), Kit.fill());
+        content.addView(sum, Kit.fill());
+
+        LocalDate day = null;
+        LinearLayout group = null;
+        for (JSONObject t : shown) {
+            LocalDate d = localDate(t.optString("start"));
+            if (group == null || !d.equals(day)) {
                 day = d;
-                content.addView(sectionTitle(d == null ? "?" : capitalize(d.format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", FR)))));
-                group = card();
-                content.addView(group);
-                space(12);
-            } else {
-                group.addView(divider());
-            }
+                content.addView(k.section(dayTitle(d), null, null));
+                group = k.card();
+                group.setPadding(k.dp(16), k.dp(6), k.dp(14), k.dp(6));
+                content.addView(group, Kit.fill());
+            } else group.addView(k.divider());
             group.addView(tourRow(t));
         }
+        space(18);
+        content.addView(k.button(R.drawable.ic_file_download, "Exporter tout en CSV", Kit.TONAL, () -> exportCsv(history)), Kit.fill());
     }
 
     private View tourRow(JSONObject t) {
-        LinearLayout row = vertical();
-        row.setPadding(0, dp(8), 0, dp(8));
-        LinearLayout top = horizontal();
+        LinearLayout row = k.horizontal();
+        row.setPadding(0, k.dp(10), 0, k.dp(10));
+        LinearLayout col = k.vertical();
         String hours = time(t.optString("start")) + " → " + (t.isNull("end") ? "…" : time(t.optString("end")));
-        top.addView(text(hours, 15, TEXT, true), weight());
-        top.addView(text(km(t.optDouble("distance_km")), 15, PRIMARY, true));
-        row.addView(top);
-        String line = duration((long) (t.optDouble("duration_min", 0) * 60)) + " · " + t.optInt("stops") + " arrêt(s)";
-        if (t.optDouble("tips", 0) > 0) line += " · " + euros(t.optDouble("tips")) + " de pourboires";
-        if (t.optBoolean("manual")) line += " · manuelle";
-        row.addView(text(line, 13, MUTED, false));
-        row.setClickable(true);
-        row.setOnClickListener(v -> tourDetail(t));
+        col.addView(k.digits(hours, 16, k.text));
+        col.addView(k.text(duration((long) (t.optDouble("duration_min", 0) * 60)) + " · " + km(t.optDouble("distance_km")) + " · " + plural(t.optInt("stops"), "arrêt"), 13.5f, k.muted, false));
+        row.addView(col, Kit.weight());
+        if (t.optDouble("tips", 0) > 0) {
+            TextView tip = k.digits(euros(t.optDouble("tips")), 15.5f, k.good);
+            tip.setPadding(0, 0, k.dp(10), 0);
+            row.addView(tip);
+        }
+        row.addView(k.icon(R.drawable.ic_arrow_forward_ios, 14, k.muted));
+        k.tap(row, "Tournée de " + hours, () -> tourSheet(t));
         return row;
     }
 
-    private void tourDetail(JSONObject t) {
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), dp(8));
-        box.addView(text(dateTime(t.optString("start")) + (t.isNull("end") ? "" : " → " + time(t.optString("end"))), 14, TEXT, true));
-        space(box, 8);
-        LinearLayout row = horizontal();
-        row.addView(stat(km(t.optDouble("distance_km")), "parcourus"), weight());
-        row.addView(gap());
-        row.addView(stat(duration((long) (t.optDouble("duration_min", 0) * 60)), "durée"), weight());
-        box.addView(row);
-        space(box, 6);
-        LinearLayout row2 = horizontal();
-        row2.addView(stat(String.valueOf(t.optInt("stops")), "arrêts"), weight());
-        row2.addView(gap());
-        row2.addView(stat(euros(t.optDouble("tips")), "pourboires"), weight());
-        box.addView(row2);
+    private void tourSheet(JSONObject t) {
+        LocalDate d = localDate(t.optString("start"));
+        Sheet s = new Sheet(k, d == null ? "Tournée" : dayTitle(d));
+        s.body.addView(k.text(time(t.optString("start")) + (t.isNull("end") ? "" : " → " + time(t.optString("end")))
+                + (t.optBoolean("manual") ? " · démarrée à la main" : " · détectée par le GPS"), 14, k.muted, false));
+        k.space(s.body, 12);
+        RouteMap map = map(t, 220);
+        if (map != null) {
+            s.body.addView(map, Kit.fill());
+            k.space(s.body, 14);
+        }
+        double hours = t.optDouble("duration_min", 0) / 60;
+        s.body.addView(k.row(k.figure(duration((long) (hours * 3600)), "durée", k.text), k.figure(km(t.optDouble("distance_km")), "parcourus", k.text),
+                k.figure(euros(t.optDouble("tips")), "pourboires", k.text)), Kit.fill());
+        if (hours > 0.2 && t.optInt("stops") > 0) {
+            k.space(s.body, 8);
+            s.body.addView(k.text(String.format(FR, "%.1f arrêts/h · %s/h de pourboires", t.optInt("stops") / hours, euros(round2(t.optDouble("tips", 0) / hours))), 13.5f, k.muted, false));
+        }
 
         JSONArray stops = t.optJSONArray("deliveries");
-        space(box, 12);
-        if (stops == null || stops.length() == 0) {
-            box.addView(text(t.optInt("stops") > 0
-                    ? "Arrêts détectés par le GPS (sans détail saisi)."
-                    : "Aucun arrêt saisi.", 13, MUTED, false));
-        } else {
-            box.addView(text("Arrêts saisis", 15, TEXT, true));
-            for (int i = 0; i < stops.length(); i++) box.addView(stopRow(stops.optJSONObject(i), i > 0));
-            int auto = t.optInt("stops") - stops.length();
-            if (auto > 0) box.addView(text("+ " + auto + " arrêt(s) détecté(s) par le GPS", 12, MUTED, false));
+        int entered = stops == null ? 0 : stops.length();
+        s.body.addView(k.section(plural(t.optInt("stops"), "arrêt"), null, null));
+        for (int i = 0; i < entered; i++) {
+            if (i > 0) s.body.addView(k.divider());
+            s.body.addView(stopRow(t, i));
         }
-        if (!t.isNull("start_lat") && !t.isNull("start_lon")) {
-            space(box, 10);
-            Button map = bigButton("🗺  Point de départ sur la carte", CARD_2, TEXT);
-            map.setOnClickListener(v -> openMap(t.optDouble("start_lat"), t.optDouble("start_lon"), "Départ"));
-            box.addView(map, matchWrap());
-        }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        safeShow(new AlertDialog.Builder(this).setTitle("Tournée").setView(scroll).setPositiveButton("Fermer", null).create());
+        int auto = t.optInt("stops") - entered;
+        if (auto > 0) s.body.addView(k.text((entered > 0 ? "+ " : "") + plural(auto, "arrêt") + (auto > 1 ? " repérés" : " repéré") + " par le GPS, sans détail", 13.5f, k.muted, false));
+        s.footer(k.button(R.drawable.ic_share, "Partager", Kit.TONAL, () -> shareTour(t)),
+                k.button(R.drawable.ic_more_horiz, "Plus", Kit.TONAL, () -> { s.dialog.dismiss(); tourOptions(t); }));
+        s.show();
     }
 
-    private View stopRow(JSONObject s, boolean divider) {
-        LinearLayout wrapper = vertical();
-        if (divider) wrapper.addView(divider());
-        LinearLayout row = horizontal();
-        row.setPadding(0, dp(8), 0, dp(8));
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout left = vertical();
-        String title = time(s.optString("time")) + "  " + kindIcon(s.optString("kind")) + " "
-                + (s.optString("name").isEmpty() ? s.optString("kind", "Arrêt") : s.optString("name"));
-        left.addView(text(title, 14, TEXT, true));
-        if (!s.optString("note").isEmpty()) left.addView(text(s.optString("note"), 13, MUTED, false));
-        if (s.optDouble("tip", 0) > 0) left.addView(text("Pourboire : " + euros(s.optDouble("tip")), 13, SUCCESS, false));
-        row.addView(left, weight());
-        if (!s.isNull("latitude") && s.has("latitude")) {
-            TextView map = iconButton("🗺", v -> openMap(s.optDouble("latitude"), s.optDouble("longitude"),
-                    s.optString("name", s.optString("kind", "Arrêt"))));
-            row.addView(map);
+    private void tourOptions(JSONObject t) {
+        Sheet s = new Sheet(k, "Tournée de " + time(t.optString("start")));
+        s.option(R.drawable.ic_route, "Exporter en GPX", "Pour Google Earth, Strava ou une autre appli de cartes", k.accent, () -> exportGpx(t));
+        JSONObject latest = history().optJSONObject(0);
+        if (latest != null && latest.optString("start").equals(t.optString("start"))) {
+            s.option(R.drawable.ic_home, "C'était un trajet maison ↔ travail", "La retire des tournées et la compte dans les trajets", k.accent,
+                    () -> Sheet.confirm(k, "Reclasser en trajet ?", "Cette tournée quittera l'historique, et ses kilomètres passeront dans les trajets maison ↔ travail.",
+                            "Reclasser", false, () -> changeTour(t, -1, "reclassify_last_tour", new JSONObject(), "Tournée reclassée en trajet")));
         }
-        wrapper.addView(row);
-        return wrapper;
+        s.option(R.drawable.ic_delete, "Supprimer la tournée", "Elle disparaît aussi des totaux", k.bad,
+                () -> Sheet.confirm(k, "Supprimer cette tournée ?", dateTime(t.optString("start")) + " · " + km(t.optDouble("distance_km")) + " · "
+                        + plural(t.optInt("stops"), "arrêt") + "\nElle sera effacée de Home Assistant, sans retour possible.", "Supprimer", true,
+                        () -> changeTour(t, -1, "delete_tour", new JSONObject(), "Tournée supprimée")));
+        s.show();
+    }
+
+    private void shareTour(JSONObject t) {
+        share("Tournée du " + dateTime(t.optString("start")) + "\n"
+                + "Durée : " + duration((long) (t.optDouble("duration_min", 0) * 60)) + "\n"
+                + "Distance : " + km(t.optDouble("distance_km")) + "\n"
+                + "Arrêts : " + t.optInt("stops") + "\n"
+                + "Pourboires : " + euros(t.optDouble("tips")));
+    }
+
+    private void share(String text) {
+        open(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Partager"), "Partage impossible");
+    }
+
+    private void exportGpx(JSONObject t) {
+        setStatus("Préparation du GPX…", k.muted);
+        io.execute(() -> {
+            try {
+                JSONArray history = action("get_tours", new JSONObject().put("limit", HISTORY_LIMIT), true).optJSONArray("history");
+                int index = -1;
+                for (int i = 0; history != null && i < history.length(); i++) if (history.getJSONObject(i).optString("start").equals(t.optString("start"))) index = i;
+                if (index < 0) throw new HttpException(0, "Cette tournée n'existe plus dans Home Assistant.");
+                JSONObject got = action("export_gpx", new JSONObject().put("tour_index", index), true);
+                String gpx = got == null ? "" : got.optString("gpx");
+                if (gpx.isEmpty()) throw new HttpException(0, "Aucun trajet GPS pour cette tournée.");
+                ui.post(() -> {
+                    if (!canShowUi()) return;
+                    setStatus("", k.muted);
+                    pendingGpx = gpx;
+                    pendingGpxName = got.optString("filename", "ma-tournee.gpx");
+                    document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT_GPX);
+                });
+            } catch (Exception e) { failed(e); }
+        });
+    }
+
+    // ------------------------------------------------------------------ onglet Statistiques
+
+    private void renderStats() {
+        String[] ranges = {"7 jours", "30 jours", "12 mois"};
+        String[] metrics = {"Pourboires", "Arrêts", "Kilomètres", "Heures"};
+        content.addView(k.segmented(ranges, statRange, i -> { statRange = i; render(true); }), Kit.fill());
+        space(12);
+        content.addView(k.chips(metrics, statMetric, i -> { statMetric = i; render(true); }));
+        space(12);
+
+        LocalDate today = LocalDate.now();
+        boolean yearly = statRange == 2;
+        int n = statRange == 0 ? 7 : statRange == 1 ? 30 : 12;
+        double[] values = new double[n];
+        String[] labels = new String[n], names = new String[n];
+        LocalDate firstMonth = today.withDayOfMonth(1).minusMonths(11);
+        for (int i = 0; i < n; i++) {
+            LocalDate d = yearly ? firstMonth.plusMonths(i) : today.minusDays(n - 1 - i);
+            labels[i] = yearly ? d.format(DateTimeFormatter.ofPattern("MMM", FR)).substring(0, 1).toUpperCase(FR)
+                    : n == 7 ? d.format(DateTimeFormatter.ofPattern("EEE", FR)).replace(".", "") : (n - 1 - i) % 7 == 0 ? d.format(DateTimeFormatter.ofPattern("d/MM")) : "";
+            names[i] = d.format(DateTimeFormatter.ofPattern(yearly ? "MMMM yyyy" : "EEEE d MMMM", FR));
+        }
+        List<JSONObject> tours = new ArrayList<>();
+        JSONArray history = history();
+        for (int i = 0; i < history.length(); i++) tours.add(history.optJSONObject(i));
+        JSONObject cur = current();
+        if (cur != null) tours.add(cur);
+
+        double tips = 0, km = 0, minutes = 0, deliveryTips = 0;
+        int stops = 0, count = 0, deliveries = 0, tipped = 0;
+        Map<LocalDate, Double> byDay = new HashMap<>();
+        double[] weekTips = new double[7];
+        Set<LocalDate> worked = new HashSet<>();
+        for (JSONObject t : tours) {
+            LocalDate d = localDate(t.optString("start"));
+            if (d == null) continue;
+            int i = yearly ? (int) ChronoUnit.MONTHS.between(firstMonth, d.withDayOfMonth(1)) : n - 1 - (int) ChronoUnit.DAYS.between(d, today);
+            if (i < 0 || i >= n) continue;
+            double tTips = t.optDouble("tips", 0), tKm = t.optDouble("distance_km", 0), tMin = t.optDouble("duration_min", 0);
+            values[i] += statMetric == 0 ? tTips : statMetric == 1 ? t.optInt("stops") : statMetric == 2 ? tKm : tMin / 60;
+            count++;
+            tips += tTips;
+            km += tKm;
+            minutes += tMin;
+            stops += t.optInt("stops");
+            byDay.put(d, (byDay.containsKey(d) ? byDay.get(d) : 0) + tTips);
+            worked.add(d);
+            weekTips[d.getDayOfWeek().getValue() - 1] += tTips;
+            JSONArray list = t.optJSONArray("deliveries");
+            for (int j = 0; list != null && j < list.length(); j++) {
+                JSONObject s = list.optJSONObject(j);
+                if (!KINDS[0].equalsIgnoreCase(s.optString("kind", KINDS[0]))) continue;
+                deliveries++;
+                deliveryTips += s.optDouble("tip", 0);
+                if (s.optDouble("tip", 0) > 0) tipped++;
+            }
+        }
+        Charts.Format format = statMetric == 0 ? v -> euros(round2(v)) : statMetric == 1 ? v -> plural((int) Math.round(v), "arrêt")
+                : statMetric == 2 ? MainActivity::km : v -> duration(Math.round(v * 3600));
+        LinearLayout chart = k.card();
+        chart.addView(new Charts.Bars(k, values, labels, names, k.accent, format), Kit.fill());
+        content.addView(chart, Kit.fill());
+        if (count == 0) {
+            space(12);
+            content.addView(k.text("Aucune tournée sur cette période.", 14, k.muted, false));
+            return;
+        }
+
+        double hours = minutes / 60;
+        content.addView(k.section("Bilan", "Partager", shareSummary(tips, stops, km, minutes, count, ranges[statRange])));
+        content.addView(k.row(k.stat(R.drawable.ic_euro, euros(round2(tips)), "de pourboires", k.good),
+                k.stat(R.drawable.ic_schedule, hours < 0.1 ? "—" : euros(round2(tips / hours)), "de pourboire par heure", k.good)), Kit.fill());
+        space(8);
+        content.addView(k.row(k.stat(R.drawable.ic_location_on, String.valueOf(stops), "arrêts", k.accent),
+                k.stat(R.drawable.ic_bolt, hours < 0.1 ? "—" : String.format(FR, "%.1f", stops / hours), "arrêts par heure", k.accent)), Kit.fill());
+        space(8);
+        content.addView(k.row(k.stat(R.drawable.ic_route, km(km), "en " + plural(count, "tournée"), k.accent),
+                k.stat(R.drawable.ic_schedule, duration(Math.round(minutes * 60 / worked.size())), "dehors par jour travaillé", k.warn)), Kit.fill());
+
+        content.addView(k.section("À retenir", null, null));
+        LinearLayout facts = k.card();
+        LocalDate best = null;
+        for (Map.Entry<LocalDate, Double> e : byDay.entrySet()) if (best == null || e.getValue() > byDay.get(best)) best = e.getKey();
+        boolean first = true;
+        if (best != null && byDay.get(best) > 0) {
+            fact(facts, R.drawable.ic_emoji_events, "Meilleur jour", capitalize(best.format(DateTimeFormatter.ofPattern("EEE d MMM", FR))) + " · " + euros(round2(byDay.get(best))), true);
+            first = false;
+        }
+        if (statRange > 0) {
+            // Moyenne par jour travaillé : un jour de repos ne pénalise pas.
+            int[] days = new int[7];
+            for (LocalDate d : worked) days[d.getDayOfWeek().getValue() - 1]++;
+            int top = -1;
+            for (int i = 0; i < 7; i++) if (days[i] > 0 && (top < 0 || weekTips[i] / days[i] > weekTips[top] / days[top])) top = i;
+            if (top >= 0 && weekTips[top] > 0) {
+                fact(facts, R.drawable.ic_event, "Jour qui rapporte le plus", capitalize(DayOfWeek.of(top + 1).getDisplayName(TextStyle.FULL, FR)) + " · " + euros(round2(weekTips[top] / days[top])) + " en moyenne", first);
+                first = false;
+            }
+        }
+        if (deliveries > 0) {
+            fact(facts, R.drawable.ic_local_shipping, "Pourboire moyen", euros(round2(deliveryTips / deliveries)) + " par livraison · " + Math.round(100.0 * tipped / deliveries) + " % en laissent un", first);
+            first = false;
+        }
+        double wh = data.optDouble("consumption_wh_km", 0);
+        if (wh > 0 && km > 0) fact(facts, R.drawable.ic_two_wheeler, "Énergie du scooter", String.format(FR, "%.1f kWh estimés", km * wh / 1000), first);
+        content.addView(facts, Kit.fill());
+        if (data.optInt("history_total") > history.length()) {
+            space(10);
+            content.addView(k.text("Calculé sur les " + history.length() + " dernières tournées.", 12.5f, k.muted, false));
+        }
+    }
+
+    private Runnable shareSummary(double tips, int stops, double km, double minutes, int tours, String range) {
+        return () -> share("Mon bilan sur " + range + "\n" + plural(tours, "tournée") + ", " + plural(stops, "arrêt") + "\n"
+                + km(km) + " en " + duration(Math.round(minutes * 60)) + "\n" + euros(round2(tips)) + " de pourboires");
+    }
+
+    private void fact(LinearLayout parent, int icon, String label, String value, boolean first) {
+        if (!first) parent.addView(k.divider());
+        LinearLayout row = k.horizontal();
+        row.setPadding(0, k.dp(9), 0, k.dp(9));
+        row.addView(k.badge(icon, k.accent));
+        LinearLayout col = k.vertical();
+        col.setPadding(k.dp(12), 0, 0, 0);
+        col.addView(k.text(label, 13, k.muted, false));
+        col.addView(k.text(value, 15.5f, k.text, true));
+        row.addView(col, Kit.weight());
+        parent.addView(row, Kit.fill());
     }
 
     private void openMap(double lat, double lon, String label) {
@@ -893,70 +1388,98 @@ public class MainActivity extends Activity {
     private void saveClients() {
         try { SecureStore.putString(prefs, "clients", clients.toJson()); }
         catch (Exception e) { toast("Clients non enregistrés : " + e.getMessage()); }
-        if ("clients".equals(tab)) render(true);
+        if (tab == CLIENTS) render(true);
     }
 
     private static String clientInfo(JSONObject c) {
-        StringBuilder sb = new StringBuilder();
-        if (!c.optString("address").isEmpty()) sb.append("📍 ").append(c.optString("address"));
-        if (!c.optString("codes").isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("🔑 ").append(c.optString("codes"));
-        if (!c.optString("note").isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("📝 ").append(c.optString("note"));
+        StringBuilder sb = new StringBuilder(c.optString("address"));
+        if (!c.optString("codes").isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append("Codes : ").append(c.optString("codes"));
+        if (!c.optString("note").isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append(c.optString("note"));
         return sb.toString();
     }
 
     private void renderClients() {
-        Button add = bigButton("＋  Nouveau client", PRIMARY, ON_PRIMARY);
-        add.setOnClickListener(v -> editClient(null, null));
-        content.addView(add, matchWrap());
-        space(8);
-        EditText search = input("Rechercher un nom, une adresse, un numéro…");
-        search.setSingleLine(true);
-        search.setText(clientQuery);
-        content.addView(search);
-        LinearLayout list = card();
-        fillClients(list, c -> clientDetail(c.optString("id")));
+        content.addView(k.button(R.drawable.ic_person_add, "Nouveau client", Kit.PRIMARY, () -> editClient(null, null)), Kit.fill());
+        EditText search = k.field(content, plural(clients.size(), "client"), clientQuery, InputType.TYPE_CLASS_TEXT);
+        search.setHint("Nom, adresse, numéro ou code");
+        space(10);
+        LinearLayout list = k.vertical();
+        ClientCallback detail = c -> clientSheet(c.optString("id"));
+        content.addView(k.liveChips(new String[]{"Par nom", "Récents", "Meilleurs pourboires"}, clientSort, i -> {
+            clientSort = i;
+            clientLimit = CLIENT_PAGE;
+            fillClients(list, detail);
+        }));
+        space(12);
+        fillClients(list, detail);
         onTextChange(search, q -> {
             clientQuery = q;
-            fillClients(list, c -> clientDetail(c.optString("id")));
+            clientLimit = CLIENT_PAGE;
+            fillClients(list, detail);
         });
-        content.addView(list);
-        space(12);
-        LinearLayout row = horizontal();
-        Button backup = bigButton("⇪  Sauvegarder", CARD_2, TEXT);
-        backup.setOnClickListener(v -> safeShow(new AlertDialog.Builder(this)
-                .setTitle("Sauvegarder les clients ?")
-                .setMessage("Le fichier exporté n'est pas chiffré : il contient les coordonnées et les codes d'immeuble. Range-le dans un endroit privé.")
-                .setPositiveButton("Choisir où", (d, w) -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_BACKUP))
-                .setNegativeButton("Annuler", null).create()));
-        Button restore = bigButton("⇩  Restaurer", CARD_2, TEXT);
-        restore.setOnClickListener(v -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_RESTORE));
-        row.addView(backup, weight());
-        row.addView(gap());
-        row.addView(restore, weight());
-        content.addView(row);
-        space(8);
-        content.addView(text("Le carnet reste chiffré sur ce téléphone. Il est effacé si tu désinstalles l'appli : pense à le sauvegarder.", 12, MUTED, false));
+        content.addView(list, Kit.fill());
+
+        content.addView(k.section("Sauvegarde", null, null));
+        content.addView(k.row(k.button(R.drawable.ic_file_upload, "Sauvegarder", Kit.TONAL, () -> Sheet.confirm(k, "Sauvegarder les clients ?",
+                "Le fichier exporté n'est pas chiffré : il contient les coordonnées et les codes d'immeuble. Range-le dans un endroit privé.",
+                "Choisir où", false, () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_BACKUP))),
+                k.button(R.drawable.ic_file_download, "Restaurer", Kit.TONAL, () -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_RESTORE))), Kit.fill());
+        space(10);
+        content.addView(k.text("Le carnet reste chiffré sur ce téléphone. Il est effacé si tu désinstalles l'appli : pense à le sauvegarder.", 12.5f, k.muted, false));
     }
 
-    private void fillClients(LinearLayout list, ClientCallback onClick) {
-        list.removeAllViews();
+    private void fillClients(LinearLayout holder, ClientCallback onClick) {
+        holder.removeAllViews();
         List<JSONObject> found = clients.search(clientQuery);
         if (found.isEmpty()) {
-            list.addView(text(clients.size() == 0 ? "Aucun client enregistré pour l'instant." : "Aucun client trouvé.", 14, MUTED, false));
+            holder.addView(k.empty(R.drawable.ic_group, clients.size() == 0 ? "Aucun client pour l'instant" : "Aucun client trouvé",
+                    clients.size() == 0 ? "Ajoute-les ici pour retrouver adresse, codes et pourboires." : "Essaie un autre nom, une rue ou un numéro."), Kit.fill());
             return;
         }
-        for (int i = 0; i < found.size(); i++) {
+        if (clientSort == 1) found.sort((a, b) -> ClientBook.lastVisit(b).compareTo(ClientBook.lastVisit(a)));
+        if (clientSort == 2) found.sort((a, b) -> Double.compare(ClientBook.tips(b), ClientBook.tips(a)));
+        LinearLayout list = k.card();
+        list.setPadding(k.dp(16), k.dp(6), k.dp(14), k.dp(6));
+        for (int i = 0; i < Math.min(clientLimit, found.size()); i++) {
             JSONObject c = found.get(i);
-            if (i > 0) list.addView(divider());
-            LinearLayout row = vertical();
-            row.setPadding(0, dp(10), 0, dp(10));
-            row.addView(text(c.optString("name"), 15, TEXT, true));
-            if (!c.optString("address").isEmpty()) row.addView(text(c.optString("address"), 13, MUTED, false));
+            if (i > 0) list.addView(k.divider());
+            LinearLayout row = k.horizontal();
+            row.setPadding(0, k.dp(10), 0, k.dp(10));
+            TextView initial = k.text(c.optString("name").substring(0, 1).toUpperCase(FR), 17, k.accent, true);
+            initial.setGravity(Gravity.CENTER);
+            initial.setBackground(k.round(k.accentSoft, 14));
+            row.addView(initial, new LinearLayout.LayoutParams(k.dp(42), k.dp(42)));
+            LinearLayout col = k.vertical();
+            col.setPadding(k.dp(12), 0, k.dp(8), 0);
+            col.addView(k.text(c.optString("name"), 15.5f, k.text, true));
+            String sub = c.optString("address").isEmpty() ? c.optString("phone") : c.optString("address");
+            if (!sub.isEmpty()) {
+                TextView t = k.text(sub, 13.5f, k.muted, false);
+                t.setSingleLine(true);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(t);
+            }
+            row.addView(col, Kit.weight());
             int visits = c.optJSONArray("visits").length();
-            if (visits > 0) row.addView(text(visits + " livraison(s) · " + euros(ClientBook.tips(c)) + " de pourboires", 13, SUCCESS, false));
-            row.setClickable(true);
-            row.setOnClickListener(v -> onClick.done(c));
-            list.addView(row);
+            if (visits > 0) {
+                LinearLayout right = k.vertical();
+                right.setGravity(Gravity.END);
+                TextView tips = k.digits(euros(ClientBook.tips(c)), 15, k.good);
+                tips.setGravity(Gravity.END);
+                right.addView(tips);
+                right.addView(k.text(plural(visits, "livraison"), 12.5f, k.muted, false));
+                row.addView(right, Kit.wrap());
+            }
+            k.tap(row, c.optString("name"), () -> onClick.done(c));
+            list.addView(row, Kit.fill());
+        }
+        holder.addView(list, Kit.fill());
+        if (found.size() > clientLimit) {
+            k.space(holder, 10);
+            holder.addView(k.button(R.drawable.ic_expand_more, "Afficher plus (" + (found.size() - clientLimit) + ")", Kit.TONAL, () -> {
+                clientLimit += CLIENT_PAGE;
+                fillClients(holder, onClick);
+            }), Kit.fill());
         }
     }
 
@@ -972,54 +1495,36 @@ public class MainActivity extends Activity {
 
     /** Choix d'un client du carnet pour un arrêt, ou création d'un nouveau. */
     private void pickClient(ClientCallback cb) {
+        String before = clientQuery;
         clientQuery = "";
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        EditText search = input("Rechercher…");
-        search.setSingleLine(true);
-        LinearLayout list = vertical();
-        box.addView(search);
-        box.addView(list);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Choisir un client")
-                .setView(scroll)
-                .setPositiveButton("＋ Nouveau", (d, w) -> editClient(null, cb))
-                .setNegativeButton("Annuler", null)
-                .create();
-        ClientCallback chosen = c -> { dialog.dismiss(); cb.done(c); };
+        clientLimit = CLIENT_PAGE;
+        Sheet s = new Sheet(k, "Choisir un client");
+        EditText search = k.field(s.body, "Rechercher", null, InputType.TYPE_CLASS_TEXT);
+        search.setHint("Nom, adresse, numéro ou code");
+        k.space(s.body, 12);
+        LinearLayout list = k.vertical();
+        s.body.addView(list, Kit.fill());
+        ClientCallback chosen = c -> { s.dialog.dismiss(); cb.done(c); };
         fillClients(list, chosen);
-        onTextChange(search, q -> { clientQuery = q; fillClients(list, chosen); });
-        dialog.setOnDismissListener(d -> clientQuery = "");
-        safeShow(dialog);
+        onTextChange(search, q -> { clientQuery = q; clientLimit = CLIENT_PAGE; fillClients(list, chosen); });
+        s.dialog.setOnDismissListener(d -> clientQuery = before);
+        s.footer(k.button(R.drawable.ic_person_add, "Nouveau client", Kit.TONAL, () -> { s.dialog.dismiss(); editClient(null, cb); }));
+        s.show();
     }
 
     private void editClient(JSONObject client, ClientCallback onSaved) {
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), 0);
+        Sheet s = new Sheet(k, client == null ? "Nouveau client" : "Modifier le client");
         int caps = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS;
-        String[] hints = {"Nom", "Téléphone", "Adresse", "Codes : portail, immeuble, interphone, étage", "Note"};
+        String[] labels = {"Nom", "Téléphone", "Adresse", "Codes : portail, immeuble, étage", "Note"};
         int[] types = {caps, InputType.TYPE_CLASS_PHONE, caps | InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES};
-        EditText[] fields = new EditText[hints.length];
-        for (int i = 0; i < hints.length; i++) {
-            fields[i] = input(hints[i]);
-            fields[i].setInputType(types[i]);
-            if (client != null) fields[i].setText(client.optString(ClientBook.FIELDS[i]));
-            box.addView(fields[i]);
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, Sheet.LONG_TEXT};
+        EditText[] fields = new EditText[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            fields[i] = k.field(s.body, labels[i], client == null ? null : client.optString(ClientBook.FIELDS[i]), types[i]);
         }
-        box.addView(text("Ces infos restent chiffrées sur ce téléphone. Demande l'accord du client avant de les noter.", 12, MUTED, false));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(client == null ? "Nouveau client" : "Modifier le client")
-                .setView(scroll)
-                .setPositiveButton("Enregistrer", null)
-                .setNegativeButton("Annuler", null)
-                .create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        k.space(s.body, 12);
+        s.body.addView(k.text("Ces infos restent chiffrées sur ce téléphone. Demande l'accord du client avant de les noter.", 12.5f, k.muted, false));
+        s.footer(k.button(0, "Annuler", Kit.TONAL, s.dialog::dismiss), k.button(R.drawable.ic_check, "Enregistrer", Kit.PRIMARY, () -> {
             if (fields[0].getText().toString().trim().isEmpty()) { fields[0].setError("Obligatoire"); return; }
             try {
                 JSONObject values = new JSONObject();
@@ -1027,65 +1532,94 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < fields.length; i++) values.put(ClientBook.FIELDS[i], fields[i].getText().toString());
                 JSONObject saved = clients.save(values);
                 saveClients();
-                dialog.dismiss();
+                s.dialog.dismiss();
                 if (onSaved != null) onSaved.done(saved);
-                else clientDetail(saved.optString("id"));
+                else clientSheet(saved.optString("id"));
             } catch (Exception e) { toast(e.getMessage()); }
         }));
-        safeShow(dialog);
+        s.show();
     }
 
-    private void clientDetail(String id) {
+    private void clientSheet(String id) {
         JSONObject c = clients.find(id);
         if (c == null) return;
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), dp(8));
-        if (!c.optString("phone").isEmpty()) box.addView(text("📞 " + c.optString("phone"), 15, TEXT, false));
-        String info = clientInfo(c);
-        if (!info.isEmpty()) box.addView(text(info, 15, TEXT, false));
-        space(box, 10);
-
-        LinearLayout actions = horizontal();
-        if (!c.optString("phone").isEmpty()) {
-            Button call = bigButton("📞 Appeler", CARD_2, TEXT);
-            call.setOnClickListener(v -> open(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", c.optString("phone"), null)), "Aucune appli de téléphone"));
-            actions.addView(call, weight());
+        Sheet s = new Sheet(k, c.optString("name"));
+        String phone = c.optString("phone"), address = c.optString("address");
+        List<View> actions = new ArrayList<>();
+        if (!phone.isEmpty()) {
+            actions.add(k.button(R.drawable.ic_call, "Appeler", Kit.PRIMARY, () -> open(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)), "Aucune appli de téléphone")));
+            actions.add(k.button(R.drawable.ic_sms, "SMS", Kit.TONAL, () -> smsSheet(c)));
         }
-        if (!c.optString("address").isEmpty()) {
-            if (actions.getChildCount() > 0) actions.addView(gap());
-            Button go = bigButton("🗺 Itinéraire", CARD_2, TEXT);
-            go.setOnClickListener(v -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(c.optString("address")))), "Aucune appli de cartes"));
-            actions.addView(go, weight());
+        if (!actions.isEmpty()) {
+            s.body.addView(k.row(actions.toArray(new View[0])), Kit.fill());
+            k.space(s.body, 8);
         }
-        box.addView(actions);
-        space(box, 8);
-        Button contact = bigButton("👤  Enregistrer dans mes contacts", PRIMARY, ON_PRIMARY);
-        contact.setOnClickListener(v -> addToContacts(c));
-        box.addView(contact, matchWrap());
-        space(box, 12);
+        boolean placed = !Double.isNaN(c.optDouble("lat", Double.NaN));
+        if (!address.isEmpty() || placed) {
+            s.body.addView(k.button(R.drawable.ic_navigation, "Itinéraire", actions.isEmpty() ? Kit.PRIMARY : Kit.TONAL, () -> {
+                if (!address.isEmpty()) open(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))), "Aucune appli de cartes");
+                else openMap(c.optDouble("lat"), c.optDouble("lon"), c.optString("name"));
+            }), Kit.fill());
+        }
+        k.space(s.body, 6);
+        info(s, R.drawable.ic_call, phone);
+        info(s, R.drawable.ic_location_on, address);
+        info(s, R.drawable.ic_key, c.optString("codes"));
+        info(s, R.drawable.ic_notes, c.optString("note"));
 
         JSONArray visits = c.optJSONArray("visits");
-        LinearLayout row = horizontal();
-        row.addView(stat(String.valueOf(visits.length()), "livraisons"), weight());
-        row.addView(gap());
-        row.addView(stat(euros(ClientBook.tips(c)), "pourboires"), weight());
-        box.addView(row);
-        for (int i = visits.length() - 1; i >= 0; i--) {
-            JSONObject visit = visits.optJSONObject(i);
-            double tip = visit.optDouble("tip", 0);
-            box.addView(text(visitDate(visit) + "   " + (tip > 0 ? euros(tip) : "sans pourboire"), 14, tip > 0 ? SUCCESS : MUTED, false));
+        s.body.addView(k.section("Livraisons", null, null));
+        if (visits.length() == 0) s.body.addView(k.text("Choisis ce client en ajoutant un arrêt pour garder l'historique de ses pourboires.", 14, k.muted, false));
+        else {
+            double tips = ClientBook.tips(c);
+            s.body.addView(k.row(k.figure(String.valueOf(visits.length()), "livraisons", k.text), k.figure(euros(tips), "pourboires", k.text),
+                    k.figure(euros(round2(tips / visits.length())), "en moyenne", k.text)), Kit.fill());
+            k.space(s.body, 8);
+            for (int i = visits.length() - 1; i >= Math.max(0, visits.length() - 15); i--) {
+                JSONObject visit = visits.optJSONObject(i);
+                double tip = visit.optDouble("tip", 0);
+                LinearLayout row = k.horizontal();
+                row.setPadding(0, k.dp(7), 0, k.dp(7));
+                row.addView(k.text(visitDate(visit), 14, k.muted, false), Kit.weight());
+                row.addView(k.digits(tip > 0 ? "+" + euros(tip) : "—", 14, tip > 0 ? k.good : k.muted));
+                s.body.addView(row, Kit.fill());
+            }
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        safeShow(new AlertDialog.Builder(this).setTitle(c.optString("name")).setView(scroll)
-                .setPositiveButton("Fermer", null)
-                .setNeutralButton("Supprimer", (d, w) -> safeShow(new AlertDialog.Builder(this)
-                        .setTitle("Supprimer " + c.optString("name") + " ?")
-                        .setMessage("Ses infos et son historique seront effacés de l'appli. Un contact déjà enregistré dans le téléphone n'est pas touché.")
-                        .setPositiveButton("Supprimer", (d2, w2) -> { clients.remove(id); saveClients(); })
-                        .setNegativeButton("Annuler", null).create()))
-                .setNegativeButton("Modifier", (d, w) -> editClient(c, null))
-                .create());
+        k.space(s.body, 10);
+        s.body.addView(k.button(R.drawable.ic_contacts, "Enregistrer dans mes contacts", Kit.GHOST, () -> addToContacts(c)), Kit.fill());
+        s.footer(k.button(R.drawable.ic_delete, "Supprimer", Kit.DANGER, () -> Sheet.confirm(k, "Supprimer " + c.optString("name") + " ?",
+                "Ses infos et son historique seront effacés de l'appli. Un contact déjà enregistré dans le téléphone n'est pas touché.", "Supprimer", true,
+                () -> { s.dialog.dismiss(); clients.remove(id); saveClients(); })),
+                k.button(R.drawable.ic_edit, "Modifier", Kit.TONAL, () -> { s.dialog.dismiss(); editClient(c, null); }));
+        s.show();
+    }
+
+    private void info(Sheet s, int icon, String value) {
+        if (value.isEmpty()) return;
+        LinearLayout row = k.horizontal();
+        row.setPadding(k.dp(4), k.dp(8), 0, k.dp(8));
+        row.addView(k.icon(icon, 20, k.muted));
+        TextView t = k.text(value, 15.5f, k.text, false);
+        t.setPadding(k.dp(14), 0, 0, 0);
+        t.setTextIsSelectable(true);
+        row.addView(t, Kit.weight());
+        s.body.addView(row, Kit.fill());
+    }
+
+    /** Messages prêts à envoyer : l'appli SMS s'ouvre, rien ne part sans validation. */
+    private void smsSheet(JSONObject c) {
+        String[] messages = {"Bonjour, c'est votre livreur, j'arrive dans 5 minutes.", "Bonjour, c'est votre livreur, je suis en bas de chez vous.",
+                "Bonjour, c'est votre livreur. Quel est le code d'entrée, s'il vous plaît ?", "Bonjour, c'est votre livreur, j'ai un peu de retard. Merci de votre patience !"};
+        String[] titles = {"J'arrive dans 5 minutes", "Je suis en bas", "Demander le code", "J'ai du retard"};
+        int[] icons = {R.drawable.ic_two_wheeler, R.drawable.ic_location_on, R.drawable.ic_key, R.drawable.ic_schedule};
+        Sheet s = new Sheet(k, "SMS à " + c.optString("name"));
+        for (int i = 0; i < messages.length; i++) {
+            String m = messages[i];
+            s.option(icons[i], titles[i], m, k.accent, () -> open(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(c.optString("phone")))).putExtra("sms_body", m), "Aucune appli de SMS"));
+        }
+        s.option(R.drawable.ic_edit, "Écrire autre chose", null, k.accent,
+                () -> open(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(c.optString("phone")))), "Aucune appli de SMS"));
+        s.show();
     }
 
     private static String visitDate(JSONObject visit) {
@@ -1095,25 +1629,29 @@ public class MainActivity extends Activity {
 
     /** Ouvre la fiche « nouveau contact » préremplie : aucune permission d'accès aux contacts. */
     private void addToContacts(JSONObject c) {
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        box.addView(text("Le nom, le téléphone et l'adresse seront préremplis. Il te restera à valider dans l'appli Contacts.", 14, TEXT, false));
+        Sheet s = new Sheet(k, "Enregistrer le contact");
+        s.body.addView(k.text("Le nom, le téléphone et l'adresse seront préremplis. Il te restera à valider dans l'appli Contacts.", 15, k.text, false));
+        k.space(s.body, 12);
         CheckBox extra = new CheckBox(this);
         extra.setText("Ajouter aussi les codes et les pourboires dans la note du contact");
-        box.addView(extra);
-        box.addView(text("Cette note peut être synchronisée avec ton compte Google ou Samsung et lue par les applis qui accèdent à tes contacts. Elle ne se met pas à jour toute seule.", 12, MUTED, false));
-        safeShow(new AlertDialog.Builder(this).setTitle("Enregistrer le contact").setView(box)
-                .setPositiveButton("Continuer", (d, w) -> {
-                    Intent i = new Intent(Intent.ACTION_INSERT);
-                    i.setType(ContactsContract.RawContacts.CONTENT_TYPE);
-                    i.putExtra(ContactsContract.Intents.Insert.NAME, c.optString("name"));
-                    i.putExtra(ContactsContract.Intents.Insert.PHONE, c.optString("phone"));
-                    i.putExtra(ContactsContract.Intents.Insert.POSTAL, c.optString("address"));
-                    if (extra.isChecked()) i.putExtra(ContactsContract.Intents.Insert.NOTES, contactNote(c));
-                    i.putExtra("finishActivityOnSaveCompleted", true);
-                    open(i, "Aucune appli de contacts");
-                })
-                .setNegativeButton("Annuler", null).create());
+        extra.setTextColor(k.text);
+        extra.setTextSize(15);
+        extra.setButtonTintList(ColorStateList.valueOf(k.accent));
+        extra.setMinHeight(k.dp(48));
+        s.body.addView(extra);
+        s.body.addView(k.text("Cette note peut être synchronisée avec ton compte Google ou Samsung et lue par les applis qui accèdent à tes contacts. Elle ne se met pas à jour toute seule.", 12.5f, k.muted, false));
+        s.footer(k.button(0, "Annuler", Kit.TONAL, s.dialog::dismiss), k.button(0, "Continuer", Kit.PRIMARY, () -> {
+            s.dialog.dismiss();
+            Intent i = new Intent(Intent.ACTION_INSERT);
+            i.setType(ContactsContract.RawContacts.CONTENT_TYPE);
+            i.putExtra(ContactsContract.Intents.Insert.NAME, c.optString("name"));
+            i.putExtra(ContactsContract.Intents.Insert.PHONE, c.optString("phone"));
+            i.putExtra(ContactsContract.Intents.Insert.POSTAL, c.optString("address"));
+            if (extra.isChecked()) i.putExtra(ContactsContract.Intents.Insert.NOTES, contactNote(c));
+            i.putExtra("finishActivityOnSaveCompleted", true);
+            open(i, "Aucune appli de contacts");
+        }));
+        s.show();
     }
 
     private static String contactNote(JSONObject c) {
@@ -1145,6 +1683,9 @@ public class MainActivity extends Activity {
         } else if (request == REQ_EXPORT_CSV) {
             i.setType("text/csv");
             i.putExtra(Intent.EXTRA_TITLE, "ma-tournee-export-" + LocalDate.now() + ".csv");
+        } else if (request == REQ_EXPORT_GPX) {
+            i.setType("application/gpx+xml");
+            i.putExtra(Intent.EXTRA_TITLE, pendingGpxName);
         } else {
             i.setType("*/*");
         }
@@ -1166,7 +1707,7 @@ public class MainActivity extends Activity {
                 try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
                     if (os == null) throw new Exception("Flux introuvable");
                     os.write(payload.getBytes(StandardCharsets.UTF_8));
-                    ui.post(() -> { if (canShowUi()) toast(count + " client(s) sauvegardé(s)"); });
+                    ui.post(() -> { if (canShowUi()) toast(plural(count, "client") + (count > 1 ? " sauvegardés" : " sauvegardé")); });
                 } catch (Exception e) {
                     ui.post(() -> { if (canShowUi()) toast("Sauvegarde impossible"); });
                 }
@@ -1179,23 +1720,24 @@ public class MainActivity extends Activity {
                         if (!canShowUi()) return;
                         int added = clients.merge(parsed);
                         saveClients();
-                        toast(added + " client(s) ajouté(s)");
+                        toast(plural(added, "client") + (added > 1 ? " ajoutés" : " ajouté"));
                     });
                 } catch (Exception e) {
                     ui.post(() -> { if (canShowUi()) toast("Ce fichier n'est pas une sauvegarde de clients"); });
                 }
             });
-        } else if (request == REQ_EXPORT_CSV) {
-            final String csv = pendingCsvExport;
-            pendingCsvExport = null;
-            if (csv == null) return;
+        } else if (request == REQ_EXPORT_CSV || request == REQ_EXPORT_GPX) {
+            final boolean isCsv = request == REQ_EXPORT_CSV;
+            final String csv = isCsv ? pendingCsvExport : pendingGpx;
+            if (isCsv) pendingCsvExport = null; else pendingGpx = null;
+            if (csv == null) { toast("Export perdu : relance-le"); return; }
             io.execute(() -> {
                 try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
                     if (os == null) throw new Exception("Flux introuvable");
                     os.write(csv.getBytes(StandardCharsets.UTF_8));
-                    ui.post(() -> { if (canShowUi()) toast("Export CSV enregistré"); });
+                    ui.post(() -> { if (canShowUi()) toast("Fichier enregistré"); });
                 } catch (Exception e) {
-                    ui.post(() -> { if (canShowUi()) toast("Export CSV impossible"); });
+                    ui.post(() -> { if (canShowUi()) toast("Enregistrement impossible"); });
                 }
             });
         }
@@ -1204,52 +1746,63 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ réglages
 
     private void showSettings(boolean firstRun) {
-        LinearLayout box = vertical();
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        TextView help = new TextView(this);
-        help.setText("Adresse HTTPS de ton Home Assistant et jeton d'accès longue durée.\n\n"
-                + "Pour créer le jeton : Home Assistant → ton profil (en bas à gauche) → onglet Sécurité → "
-                + "Jetons d'accès longue durée → Créer un jeton, puis copie-le ici.\n\n"
-                + "Identifiant d'entrée : seulement si tu as plusieurs « Ma tournée ».");
-        help.setTextSize(13);
-        EditText urlField = input(URL_HINT);
-        urlField.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        urlField.setText(prefs.getString("url", DEFAULT_URL));
-        EditText tokenField = input("Jeton d'accès longue durée");
-        tokenField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        tokenField.setText(token());
-        EditText entryField = input("Identifiant d'entrée (facultatif)");
-        entryField.setText(entryId());
-        box.addView(help);
-        box.addView(urlField);
-        box.addView(tokenField);
-        box.addView(entryField);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(firstRun ? "Bienvenue dans Ma tournée" : "Réglages")
-                .setView(box)
-                .setCancelable(!firstRun)
-                .setPositiveButton("Enregistrer", null)
-                .create();
-        if (!firstRun) dialog.setButton(AlertDialog.BUTTON_NEGATIVE, "Annuler", (d, w) -> { });
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        Sheet s = new Sheet(k, firstRun ? "Bienvenue dans Ma tournée" : "Réglages", !firstRun);
+        EditText[] goals = new EditText[2];
+        if (!firstRun) {
+            s.body.addView(k.text("Objectif du jour (vide = aucun)", 17, k.text, true));
+            goals[0] = k.field(s.body, "Pourboires (€)", prefs.getString("goal_tips", ""), Sheet.DECIMAL);
+            goals[1] = k.field(s.body, "Nombre d'arrêts", prefs.getString("goal_stops", ""), Sheet.NUMBER);
+        }
+        String[] themes = {"auto", "light", "dark"};
+        String before = prefs.getString("theme", "auto");
+        int[] theme = {"light".equals(before) ? 1 : "dark".equals(before) ? 2 : 0};
+        int[] tiles = {prefs.getBoolean("map_tiles", true) ? 0 : 1};
+        if (!firstRun) {
+            s.body.addView(k.section("Apparence", null, null));
+            s.body.addView(k.liveSegmented(new String[]{"Automatique", "Clair", "Sombre"}, theme[0], i -> theme[0] = i));
+            s.body.addView(k.section("Plan des tournées", null, null));
+            s.body.addView(k.liveSegmented(new String[]{"Avec les rues", "Tracé seul"}, tiles[0], i -> tiles[0] = i));
+            TextView t = k.text("« Avec les rues » télécharge le fond de carte depuis OpenStreetMap, qui voit donc la zone affichée.", 12.5f, k.muted, false);
+            t.setPadding(k.dp(4), k.dp(8), 0, 0);
+            s.body.addView(t);
+            s.body.addView(k.section("Connexion", null, null));
+        }
+        s.body.addView(k.text("Il faut l'adresse HTTPS de ton Home Assistant et un jeton d'accès longue durée.\n"
+                + "Pour le créer : Home Assistant → ton profil → Sécurité → Jetons d'accès longue durée.", 14, k.muted, false));
+        EditText urlField = k.field(s.body, "Adresse de Home Assistant", prefs.getString("url", DEFAULT_URL),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlField.setHint(URL_HINT);
+        EditText tokenField = k.field(s.body, "Jeton d'accès longue durée", token(),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText entryField = k.field(s.body, "Identifiant d'entrée (si tu as plusieurs « Ma tournée »)", entryId(),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        s.footer(k.button(R.drawable.ic_check, firstRun ? "Se connecter" : "Enregistrer", Kit.PRIMARY, () -> {
             String u = urlField.getText().toString().trim();
             String t = tokenField.getText().toString().trim();
-            if (!u.startsWith("https://")) { urlField.setError("Doit commencer par https://"); return; }
-            if (t.isEmpty()) { tokenField.setError("Obligatoire"); return; }
+            if (!u.startsWith("https://")) { urlField.setError("Doit commencer par https://"); urlField.requestFocus(); return; }
+            if (t.isEmpty()) { tokenField.setError("Obligatoire"); tokenField.requestFocus(); return; }
             try {
                 SecureStore.putString(prefs, "token", t);
-                prefs.edit().putString("url", u)
-                        .putString("entry_id", entryField.getText().toString().trim()).apply();
+                SharedPreferences.Editor e = prefs.edit();
+                String entry = entryField.getText().toString().trim();
+                if (!u.equals(prefs.getString("url", DEFAULT_URL)) || !entry.equals(entryId())) {
+                    e.remove("last_data");
+                    data = null;
+                }
+                e.putString("url", u).putString("entry_id", entry).putString("theme", themes[theme[0]]).putBoolean("map_tiles", tiles[0] == 0);
+                if (!firstRun) e.putString("goal_tips", goals[0].getText().toString().trim()).putString("goal_stops", goals[1].getText().toString().trim());
+                e.apply();
             } catch (Exception e) {
                 toast("Enregistrement impossible : " + e.getMessage());
                 return;
             }
-            dialog.dismiss();
-            lastSignature = "";
+            s.dialog.dismiss();
+            if (!themes[theme[0]].equals(before)) { recreate(); return; }
+            render(true);
             flushOfflineQueue(false);
             refresh(true);
         }));
-        safeShow(dialog);
+        s.show();
     }
 
     // ------------------------------------------------------------------ localisation
@@ -1292,7 +1845,7 @@ public class MainActivity extends Activity {
         if (provider == null) { toast("Localisation désactivée sur le téléphone"); cb.done(null); return; }
 
         busy = true;
-        setStatus("📍 Localisation…", MUTED);
+        setStatus("Localisation…", k.muted);
         AtomicBoolean delivered = new AtomicBoolean(false);
         CancellationSignal cancel = new CancellationSignal();
         LocationListener[] listener = new LocationListener[1];
@@ -1300,7 +1853,7 @@ public class MainActivity extends Activity {
             if (delivered.getAndSet(true)) return;
             cancelLocationRequest();
             if (!canShowUi()) return;
-            setStatus("", MUTED);
+            setStatus("", k.muted);
             cb.done(lastKnown(lm));
         };
         activeLocationManager = lm;
@@ -1313,7 +1866,7 @@ public class MainActivity extends Activity {
                     if (delivered.getAndSet(true)) return;
                     cancelLocationRequest();
                     if (!canShowUi()) return;
-                    setStatus("", MUTED);
+                    setStatus("", k.muted);
                     cb.done(loc != null ? loc : lastKnown(lm));
                 });
             } else {
@@ -1322,7 +1875,7 @@ public class MainActivity extends Activity {
                         if (delivered.getAndSet(true)) return;
                         cancelLocationRequest();
                         if (!canShowUi()) return;
-                        setStatus("", MUTED);
+                        setStatus("", k.muted);
                         cb.done(loc);
                     }
                     @Override public void onStatusChanged(String p, int s, Bundle b) { }
@@ -1414,134 +1967,44 @@ public class MainActivity extends Activity {
         return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(FR) + s.substring(1);
     }
 
-    private static String kindIcon(String kind) {
+    private static String plural(int n, String word) { return n + " " + word + (n > 1 ? "s" : ""); }
+
+    private static double round2(double v) { return Math.round(v * 100) / 100.0; }
+
+    private static double number(String s) {
+        try { return Double.parseDouble(s.trim().replace(',', '.')); } catch (Exception e) { return 0; }
+    }
+
+    private static String plain(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(round2(v));
+    }
+
+    private static double hoursSince(String start) {
+        OffsetDateTime t = parseDateTime(start);
+        return t == null ? 0 : Duration.between(t.toInstant(), Instant.now()).getSeconds() / 3600.0;
+    }
+
+    private static String dayTitle(LocalDate d) {
+        LocalDate now = LocalDate.now();
+        if (d.equals(now)) return "Aujourd'hui";
+        if (d.equals(now.minusDays(1))) return "Hier";
+        return capitalize(d.format(DateTimeFormatter.ofPattern(d.getYear() == now.getYear() ? "EEEE d MMMM" : "EEEE d MMMM yyyy", FR)));
+    }
+
+    private static int kindIcon(String kind) {
         switch (kind) {
-            case "Livraison": return "📦";
-            case "Retrait": return "🍣";
-            case "Pause": return "☕";
-            default: return "📍";
+            case "Livraison": return R.drawable.ic_local_shipping;
+            case "Retrait": return R.drawable.ic_storefront;
+            case "Pause": return R.drawable.ic_coffee;
+            default: return R.drawable.ic_location_on;
         }
     }
 
-    // ------------------------------------------------------------------ vues
+    // ------------------------------------------------------------------ messages
 
-    private int dp(int v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
-    }
+    private static String waiting(int n) { return n > 1 ? " actions en attente" : " action en attente"; }
 
-    private LinearLayout vertical() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        return l;
-    }
-
-    private LinearLayout horizontal() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.HORIZONTAL);
-        return l;
-    }
-
-    private LinearLayout.LayoutParams weight() { return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1); }
-    private LinearLayout.LayoutParams wrap() { return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); }
-    private LinearLayout.LayoutParams matchWrap() { return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); }
-
-    private View gap() {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(dp(8), 1));
-        return v;
-    }
-
-    private View divider() {
-        View v = new View(this);
-        v.setBackgroundColor(CARD_2);
-        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-        return v;
-    }
-
-    private void space(int height) { space(content, height); }
-
-    private void space(LinearLayout parent, int height) {
-        View v = new View(this);
-        parent.addView(v, new LinearLayout.LayoutParams(1, dp(height)));
-    }
-
-    private GradientDrawable round(int color, int radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(radius));
-        return g;
-    }
-
-    private TextView text(String s, int sp, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return t;
-    }
-
-    private TextView sectionTitle(String s) {
-        TextView t = text(s, 16, TEXT, true);
-        t.setPadding(dp(4), 0, 0, dp(8));
-        return t;
-    }
-
-    private LinearLayout card() {
-        LinearLayout c = vertical();
-        c.setPadding(dp(16), dp(14), dp(16), dp(14));
-        c.setBackground(round(CARD, 18));
-        return c;
-    }
-
-    private View stat(String value, String label) {
-        LinearLayout c = vertical();
-        c.setPadding(dp(10), dp(10), dp(10), dp(10));
-        c.setBackground(round(CARD_2, 14));
-        c.addView(text(value, 18, TEXT, true));
-        c.addView(text(label, 11, MUTED, false));
-        return c;
-    }
-
-    private Button bigButton(String label, int background, int foreground) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setTextColor(foreground);
-        b.setBackground(round(background, 14));
-        b.setMinHeight(dp(58));
-        b.setStateListAnimator(null);
-        return b;
-    }
-
-    private Button pill(String label, boolean selected) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        b.setTextColor(selected ? ON_PRIMARY : TEXT);
-        b.setBackground(round(selected ? PRIMARY : CARD, 22));
-        b.setPadding(dp(18), 0, dp(18), 0);
-        b.setMinHeight(dp(44));
-        b.setStateListAnimator(null);
-        return b;
-    }
-
-    private TextView iconButton(String label, View.OnClickListener click) {
-        TextView t = text(label, 22, TEXT, false);
-        t.setPadding(dp(12), dp(4), dp(12), dp(4));
-        t.setOnClickListener(click);
-        return t;
-    }
-
-    private EditText input(String hint) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setSingleLine(true);
-        return e;
-    }
+    private void space(int height) { k.space(content, height); }
 
     private void setStatus(String message, int color) {
         statusLine.setText(message);

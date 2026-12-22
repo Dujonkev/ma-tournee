@@ -107,6 +107,8 @@ Besoin de changer de téléphone ou de traceur GPS ? Utilise **Reconfigurer** su
 
 ## 📱 Appli Android et actions
 
+![Aperçu de l'application Android](docs/appli-android.png)
+
 L'appli **Ma tournée** pour Android pilote l'intégration depuis le téléphone :
 
 - **Démarrer** et **terminer** une tournée d'un bouton (une tournée démarrée à la main ne se termine qu'à la main, même en repassant au travail) ;

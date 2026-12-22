@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 1.6.1 — application Android 2.0
+
+- **Nouveau design** : quatre onglets (Tournée, Historique, Stats, Clients), thème clair ou sombre, fiches qui remontent du bas de l'écran, et affichage qui ne passe plus sous la barre d'état d'Android 15.
+- **Livraison express** : un appui enregistre une livraison avec la position ; le reste se complète plus tard.
+- **Plan de la tournée** : trajet et arrêts numérotés, en cours de route et dans l'historique.
+- **Modifier ou supprimer** un arrêt ou une tournée, **reclasser** la dernière tournée en trajet, **exporter en GPX**.
+- **Statistiques** sur 7 jours, 30 jours ou 12 mois : pourboires, arrêts, km et heures, gains par heure, meilleur jour, énergie du scooter, bilan à partager.
+- **Objectif du jour** en pourboires et en arrêts.
+- **Clients** : « Déjà livré ici » propose les clients connus à moins de 60 m, SMS prêts à envoyer, tri par date ou pourboires, recherche par code, et liste fluide avec des centaines de fiches.
+- **Notification de tournée** avec chrono, et raccourcis sur l'icône de l'appli.
+- **Hors ligne** : l'appli s'ouvre avec les dernières données connues (chiffrées) et montre tout de suite les actions en attente.
+- **Moins de données** : l'actualisation automatique ne relit que les dernières tournées au lieu de tout l'historique.
+
 ## 1.6.0
 
 - **Carte Lovelace intégrée** avec plan Leaflet embarqué.
