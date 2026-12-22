@@ -208,6 +208,8 @@ class TourState:
     anchor_lon: float | None = None
     anchor_time: str | None = None
     stop_counted: bool = False
+    # L'arrêt compté à l'ancre vient du GPS et n'a pas encore été saisi à la main.
+    auto_stop_open: bool = False
     # Tournée en cours lancée à la main : seule une fin manuelle la termine.
     manual_tour: bool = False
     # Fin manuelle loin de la maison / du travail : pas de redémarrage
@@ -400,6 +402,7 @@ class TourTracker:
             >= timedelta(minutes=self.stop_minutes)
         ):
             s.stop_counted = True
+            s.auto_stop_open = True
             if s.current is not None:
                 s.current.stops += 1
             self._add(stops=1)
@@ -603,6 +606,7 @@ class TourTracker:
         if s.anchor_lat is None or s.anchor_lon is None:
             s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
             s.stop_counted = False
+            s.auto_stop_open = False
         else:
             dist = haversine_m(s.anchor_lat, s.anchor_lon, lat, lon)
             if dist > STOP_RADIUS_M:
@@ -617,6 +621,7 @@ class TourTracker:
                         self._check_anchor_stop(now)
                 s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
                 s.stop_counted = False
+                s.auto_stop_open = False
             else:
                 self._check_anchor_stop(now)
         return changed
@@ -668,6 +673,8 @@ class TourTracker:
         s.current = Trip(start=now.isoformat(), start_lat=lat, start_lon=lon, manual=True)
         self._add(trips=1)
         self._reset_position(lat, lon, now)
+        # Attendre au point de départ n'est pas une livraison.
+        s.stop_counted = True
         self._record_track_point(lat, lon)
         self._emit(EVENT_TOUR_STARTED, {"manual": True, "start": s.current.start})
         return True
@@ -702,6 +709,7 @@ class TourTracker:
             s.last_place = place
         s.last_time = now.isoformat()
         s.stop_counted = False
+        s.auto_stop_open = False
         return trip
 
     def add_delivery(
@@ -732,8 +740,15 @@ class TourTracker:
                 stop[key] = value
         assert s.current is not None
         s.current.deliveries.append(stop)
-        s.current.stops += 1
-        self._add(stops=1, tips=_as_amount(tip))
+        # Le GPS a peut-être déjà compté cet arrêt : on le complète sans le recompter.
+        already_counted = s.auto_stop_open and (
+            None in (lat, lon, s.anchor_lat, s.anchor_lon)
+            or haversine_m(s.anchor_lat, s.anchor_lon, lat, lon) <= STOP_RADIUS_M
+        )
+        s.auto_stop_open = False
+        new_stops = 0 if already_counted else 1
+        s.current.stops += new_stops
+        self._add(stops=new_stops, tips=_as_amount(tip))
         self._record_track_point(lat, lon)
         if lat is not None and lon is not None:
             # Le GPS ne recomptera pas cet arrêt s'il reste au même endroit.
@@ -981,3 +996,4 @@ class TourTracker:
         s.last_fix_time = fix_time
         s.anchor_lat, s.anchor_lon, s.anchor_time = lat, lon, now.isoformat()
         s.stop_counted = False
+        s.auto_stop_open = False

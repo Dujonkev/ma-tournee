@@ -458,3 +458,40 @@ def test_event_callback_emits_lifecycle_events():
     assert kinds == [EVENT_TOUR_STARTED, EVENT_STOP_DETECTED, EVENT_TOUR_ENDED]
     assert events[1][1]["manual"] is False
     assert events[2][1]["stops"] == 1
+
+
+def test_waiting_at_manual_start_is_not_a_stop():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "home", *HOME)
+    t.start_manual(T0, *HOME)
+    for i in range(1, 6):
+        t.tick(T0 + timedelta(minutes=i))
+    assert t.state.current.stops == 0
+    # Un vrai arrêt plus loin est toujours détecté.
+    client = _move(*HOME, 1500)
+    t.update(T0 + timedelta(minutes=8), "away", *client)
+    t.tick(T0 + timedelta(minutes=12))
+    assert t.state.current.stops == 1
+
+
+def test_manual_delivery_completes_the_stop_seen_by_gps():
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.update(T0, "away", *HOME)
+    client = _move(*HOME, 1500)
+    t.update(T0 + timedelta(minutes=2), "away", *client)
+    t.tick(T0 + timedelta(minutes=6))
+    assert t.state.current.stops == 1
+    t.add_delivery(T0 + timedelta(minutes=7), *_move(*HOME, 1505), tip=2.0)
+    assert t.state.current.stops == 1
+    assert t.state.today.stops == 1
+    assert t.state.today.tips == 2.0
+    # Deuxième client à la même adresse : compté.
+    t.add_delivery(T0 + timedelta(minutes=8), *client)
+    assert t.state.current.stops == 2
+    # Saisie loin de l'arrêt détecté : comptée aussi.
+    t.update(T0 + timedelta(minutes=10), "away", *_move(*HOME, 3000))
+    t.tick(T0 + timedelta(minutes=14))
+    t.add_delivery(T0 + timedelta(minutes=15), *_move(*HOME, 4000))
+    assert t.state.current.stops == 4
