@@ -179,3 +179,25 @@ async def test_edit_delete_reclassify_and_export_gpx_services(hass, freezer):
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "delete_tour", {"tour_index": 0}, blocking=True)
+
+
+async def test_daily_goals(hass, freezer):
+    _pos(hass, "home", 0)
+    entry = await _setup(hass)
+    reg = er.async_get(hass)
+    stops = reg.async_get_entity_id("number", DOMAIN, f"{entry.entry_id}_objectif_arrets")
+    tips = reg.async_get_entity_id("number", DOMAIN, f"{entry.entry_id}_objectif_pourboires")
+    reached = reg.async_get_entity_id("binary_sensor", DOMAIN, f"{entry.entry_id}_objectif_atteint")
+    # Sans objectif fixé, rien n'est « atteint ».
+    assert hass.states.get(reached).state != "on"
+
+    for entity_id, value in ((stops, 1), (tips, 4)):
+        await hass.services.async_call(
+            "number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True
+        )
+    await hass.services.async_call(DOMAIN, "add_stop", {"tip": 2}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(reached).state == "off"
+    await hass.services.async_call(DOMAIN, "add_stop", {"tip": 2}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(reached).state == "on"

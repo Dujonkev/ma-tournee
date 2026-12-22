@@ -48,6 +48,9 @@ const I18N = {
     loading: "Chargement…",
     errorPrefix: "Erreur : ",
     startMarker: "Départ",
+    goal: "Objectif du jour",
+    reached: "Objectif atteint, bravo !",
+    last7: "Pourboires des 7 derniers jours",
   },
   en: {
     title: "Ma tournée",
@@ -82,6 +85,9 @@ const I18N = {
     loading: "Loading…",
     errorPrefix: "Error: ",
     startMarker: "Start",
+    goal: "Today's goal",
+    reached: "Goal reached, well done!",
+    last7: "Tips over the last 7 days",
   },
 };
 
@@ -134,7 +140,9 @@ function formatDuration(minutes) {
 function formatMoney(amount, currency) {
   const n = Number(amount) || 0;
   const formatted = Number.isInteger(n) ? String(n) : n.toFixed(2);
-  return currency ? `${formatted} ${currency}` : formatted;
+  // « EUR/h » → « €/h », « EUR » → « € ».
+  const unit = String(currency || "").replace(/^EUR/, "€").replace(/^USD/, "$").replace(/^GBP/, "£");
+  return unit ? `${formatted} ${unit}` : formatted;
 }
 
 class MaTourneeCard extends HTMLElement {
@@ -230,6 +238,7 @@ class MaTourneeCard extends HTMLElement {
     for (const [eid, state] of Object.entries(hass.states)) {
       if (
         eid.includes("tournee") ||
+        eid.includes("objectif") ||
         eid.includes("arrets_") ||
         eid.includes("pourboires_")
       ) {
@@ -267,7 +276,7 @@ class MaTourneeCard extends HTMLElement {
     if (!force && Date.now() - this._lastFetchMs < 1500) return;
     this._lastFetchMs = Date.now();
     try {
-      const resp = await this._callService("get_tours", { limit: 10 }, true);
+      const resp = await this._callService("get_tours", { limit: 40 }, true);
       if (resp) {
         this._data = resp;
         this._error = "";
@@ -391,8 +400,8 @@ class MaTourneeCard extends HTMLElement {
       <style>
         :host {
           display: block;
-          --mt-accent: #ff9f43;
-          --mt-accent-text: #0b0f14;
+          --mt-accent: #d9480f;
+          --mt-accent-text: #ffffff;
           --mt-danger: #ef5350;
           --mt-success: #4caf50;
           --mt-surface: var(--secondary-background-color, rgba(127, 127, 127, 0.1));
@@ -401,6 +410,102 @@ class MaTourneeCard extends HTMLElement {
         ha-card {
           padding: 16px;
           overflow: hidden;
+        }
+        button,
+        input {
+          font-family: inherit;
+        }
+        .mt-hero {
+          margin: -16px -16px 16px;
+          padding: 18px;
+          color: #fff;
+          background: linear-gradient(135deg, #e8562a, #c22a66);
+        }
+        .mt-hero.idle {
+          background: linear-gradient(135deg, #5b5470, #2f2a44);
+        }
+        .mt-hero .mt-title,
+        .mt-hero .mt-badge.active,
+        .mt-hero .mt-badge,
+        .mt-hero .mt-chrono {
+          color: #fff;
+        }
+        .mt-hero .mt-badge.active .mt-dot,
+        .mt-hero .mt-badge .mt-dot {
+          background: #fff;
+          box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.28);
+        }
+        .mt-hero .mt-stat {
+          background: rgba(255, 255, 255, 0.17);
+        }
+        .mt-hero .mt-stat-val,
+        .mt-hero .mt-stat-lbl {
+          color: #fff;
+        }
+        .mt-hero .mt-live-grid,
+        .mt-hero .mt-header:last-child {
+          margin-bottom: 0;
+        }
+        .mt-sub {
+          font-size: 0.95rem;
+          font-weight: 700;
+          margin: 4px 0 8px;
+        }
+        .mt-sub,
+        .mt-goal-row {
+          color: var(--primary-text-color);
+        }
+        .mt-goal {
+          margin-bottom: 14px;
+        }
+        .mt-goal-row {
+          display: flex;
+          justify-content: space-between;
+          font-size: 0.88rem;
+          margin: 8px 0 5px;
+          font-variant-numeric: tabular-nums;
+        }
+        .mt-goal-bar {
+          height: 9px;
+          border-radius: 9px;
+          overflow: hidden;
+          background: var(--mt-border);
+        }
+        .mt-goal-bar i {
+          display: block;
+          height: 100%;
+          border-radius: 9px;
+          background: var(--mt-accent);
+        }
+        .mt-goal-bar.done i {
+          background: var(--mt-success);
+        }
+        .mt-days {
+          display: flex;
+          gap: 8px;
+          align-items: flex-end;
+          margin: 10px 0 14px;
+        }
+        .mt-day {
+          flex: 1;
+          text-align: center;
+          font-size: 0.76rem;
+          color: var(--secondary-text-color);
+        }
+        .mt-day b {
+          display: block;
+          font-size: 0.78rem;
+          color: var(--primary-text-color);
+          min-height: 1.2em;
+        }
+        .mt-day i {
+          display: block;
+          margin: 3px auto 5px;
+          width: 100%;
+          max-width: 30px;
+          min-height: 3px;
+          border-radius: 7px 7px 3px 3px;
+          background: linear-gradient(180deg, #e8562a, #c22a66);
         }
         .mt-header {
           display: flex;
@@ -415,7 +520,7 @@ class MaTourneeCard extends HTMLElement {
           gap: 4px;
         }
         .mt-title {
-          font-size: 1.1rem;
+          font-size: 1.25rem;
           font-weight: 700;
           color: var(--primary-text-color);
         }
@@ -441,7 +546,8 @@ class MaTourneeCard extends HTMLElement {
           box-shadow: 0 0 0 4px rgba(255, 159, 67, 0.25);
         }
         .mt-chrono {
-          font-size: 1.45rem;
+          font-size: 2.1rem;
+          line-height: 1;
           font-weight: 700;
           font-variant-numeric: tabular-nums;
           color: var(--mt-accent);
@@ -454,8 +560,8 @@ class MaTourneeCard extends HTMLElement {
         }
         .mt-stat {
           background: var(--mt-surface);
-          border-radius: 12px;
-          padding: 10px 12px;
+          border-radius: 16px;
+          padding: 12px;
           display: flex;
           flex-direction: column;
           gap: 2px;
@@ -466,10 +572,8 @@ class MaTourneeCard extends HTMLElement {
           color: var(--primary-text-color);
         }
         .mt-stat-lbl {
-          font-size: 0.72rem;
+          font-size: 0.8rem;
           color: var(--secondary-text-color);
-          text-transform: uppercase;
-          letter-spacing: 0.03em;
         }
         .mt-actions {
           display: flex;
@@ -479,9 +583,9 @@ class MaTourneeCard extends HTMLElement {
         }
         .mt-btn {
           flex: 1 1 auto;
-          min-height: 40px;
+          min-height: 46px;
           border: none;
-          border-radius: 10px;
+          border-radius: 14px;
           padding: 8px 14px;
           font-size: 0.88rem;
           font-weight: 600;
@@ -702,6 +806,7 @@ class MaTourneeCard extends HTMLElement {
       `;
 
     topEl.innerHTML = `
+      <div class="mt-hero ${cur ? "" : "idle"}">
       <div class="mt-header">
         <div class="mt-title-wrap">
           <div class="mt-title">${escapeHtml(title)}</div>
@@ -712,8 +817,9 @@ class MaTourneeCard extends HTMLElement {
         </div>
         ${cur ? `<div id="mt-chrono" class="mt-chrono">${escapeHtml(formatElapsed(cur.start))}</div>` : ""}
       </div>
-      ${this._error ? `<div class="mt-error">${escapeHtml(t.errorPrefix + this._error)}</div>` : ""}
       ${liveHtml}
+      </div>
+      ${this._error ? `<div class="mt-error">${escapeHtml(t.errorPrefix + this._error)}</div>` : ""}
       ${actionsHtml}
       ${formHtml}
     `;
@@ -728,6 +834,8 @@ class MaTourneeCard extends HTMLElement {
       hours >= 1 / 60 ? formatMoney(((Number(kpi.tips) || 0) / hours).toFixed(2), `${currency}${t.tipsPerHour}`) : "—";
 
     bottomEl.innerHTML = `
+      ${this._goalsHtml(t, currency)}
+      ${this._daysHtml(t, currency)}
       <div class="mt-tabs">
         ${["today", "week", "month"]
           .map(
@@ -770,6 +878,54 @@ class MaTourneeCard extends HTMLElement {
         this._renderContent();
       });
     });
+  }
+
+  /* Valeur d'une entité « number » de l'intégration, retrouvée par son rôle. */
+  _goal(key) {
+    const entry = Object.values(this._hass?.entities || {}).find(
+      (e) => e.platform === "ma_tournee" && e.translation_key === key
+    );
+    return Number(this._hass?.states?.[entry?.entity_id]?.state) || 0;
+  }
+
+  _goalsHtml(t, currency) {
+    const today = this._data.today || {};
+    const rows = [
+      [t.tips, Number(today.tips) || 0, this._goal("objectif_pourboires"), (v) => formatMoney(v, currency)],
+      [t.stops, Number(today.stops) || 0, this._goal("objectif_arrets"), (v) => String(v)],
+    ].filter(([, , goal]) => goal > 0);
+    if (!rows.length) return "";
+    const all = rows.every(([, value, goal]) => value >= goal);
+    return `<div class="mt-goal"><div class="mt-sub">${escapeHtml(all ? t.reached : t.goal)}</div>${rows
+      .map(
+        ([label, value, goal, fmt]) =>
+          `<div class="mt-goal-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(fmt(value))} / ${escapeHtml(fmt(goal))}</b></div>` +
+          `<div class="mt-goal-bar ${value >= goal ? "done" : ""}"><i style="width:${Math.min(100, (100 * value) / goal)}%"></i></div>`
+      )
+      .join("")}</div>`;
+  }
+
+  _daysHtml(t, currency) {
+    const history = Array.isArray(this._data.history) ? this._data.history : [];
+    if (!history.length) return "";
+    const key = (d) => new Date(d).toDateString();
+    const sums = {};
+    for (const trip of [...history, this._data.current].filter(Boolean)) {
+      sums[key(trip.start)] = (sums[key(trip.start)] || 0) + (Number(trip.tips) || 0);
+    }
+    const days = [...Array(7)].map((_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - 6 + i);
+      return { label: d.toLocaleDateString(this._lang(), { weekday: "short" }).replace(".", ""), value: sums[d.toDateString()] || 0 };
+    });
+    const max = Math.max(...days.map((d) => d.value));
+    if (max <= 0) return "";
+    return `<div class="mt-sub">${escapeHtml(t.last7)}</div><div class="mt-days">${days
+      .map(
+        (d) =>
+          `<div class="mt-day"><b>${d.value ? escapeHtml(formatMoney(Math.round(d.value * 10) / 10, "")) : ""}</b><i style="height:${Math.round((64 * d.value) / max)}px"></i>${escapeHtml(d.label)}</div>`
+      )
+      .join("")}</div>`;
   }
 
   _bindTopEvents() {
