@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.7.2
+
+- **Correction** : une livraison ajoutée à la main n'est plus comptée deux fois quand le GPS avait déjà détecté l'arrêt au même endroit.
+- **Correction** : attendre au point de départ après avoir lancé une tournée à la main n'ajoute plus d'arrêt fantôme.
+- Les tests tournent aussi sur la version actuelle de Home Assistant.
+
 ## 1.7.1
 
 - **Correction** : le plan s'affiche de nouveau. OpenStreetMap renvoyait une image « Access blocked » à la place du fond de carte.
