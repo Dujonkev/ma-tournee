@@ -72,6 +72,9 @@
       },
       "en_trajet": {
         "name": "Commuting"
+      },
+      "objectif_atteint": {
+        "name": "Daily goal reached"
       }
     },
     "event": {
@@ -163,6 +166,14 @@
       },
       "trajet_distance_mois": {
         "name": "Commute distance this month"
+      }
+    },
+    "number": {
+      "objectif_pourboires": {
+        "name": "Daily tips goal"
+      },
+      "objectif_arrets": {
+        "name": "Daily stops goal"
       }
     }
   },

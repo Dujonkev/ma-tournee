@@ -73,6 +73,8 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 | Entité | Rôle |
 |---|---|
 | `binary_sensor` **En tournée** | Allumé du départ au retour; départ, km et arrêts de la tournée en cours en attributs |
+| `number` **Objectif de pourboires** / **Objectif d'arrêts** | Objectifs du jour (0 = pas d'objectif) |
+| `binary_sensor` **Objectif du jour atteint** | Allumé quand tous les objectifs fixés sont atteints ; pourcentages en attributs |
 | `binary_sensor` **Trajet maison ↔ travail** | Allumé pendant le trajet (avec un lieu de travail) |
 | `event` **Activité de tournée** | Émet `tour_started`, `tour_ended` et `stop_detected` pour tes automatisations |
 | `sensor` **Tournée en cours : distance** / **durée** | Distance et durée en direct de la tournée active |
@@ -149,6 +151,8 @@ L'historique garde les **500 dernières tournées** avec leurs arrêts. Les diag
 ## 🎨 Carte prête à l'emploi
 
 ### Carte personnalisée intégrée (`custom:ma-tournee-card`)
+
+<p align="center"><img src="docs/carte.png" alt="Carte Ma tournée, thèmes clair et sombre" width="720"></p>
 
 Ma tournée embarque et enregistre automatiquement une carte Lovelace dédiée avec **chrono en direct**, boutons **Démarrer / Ajouter un arrêt / Terminer**, **carte interactive Leaflet locale** (tracé GPS + marqueurs d'arrêts par type), **export GPX** et résumé **Jour / Semaine / Mois** :
 

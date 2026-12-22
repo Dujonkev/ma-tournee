@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.7.0
+
+- **Objectifs du jour dans Home Assistant** : deux réglages « Objectif de pourboires » et « Objectif d'arrêts », et un capteur « Objectif du jour atteint » pour tes automatisations.
+- **Carte refaite** : grand chrono, progression des objectifs et pourboires des 7 derniers jours.
+- Les montants s'affichent en « € » au lieu de « EUR » dans la carte.
+
 ## 1.6.1 — application Android 2.0
 
 - **Nouveau design** : quatre onglets (Tournée, Historique, Stats, Clients), thème clair ou sombre, fiches qui remontent du bas de l'écran, et affichage qui ne passe plus sous la barre d'état d'Android 15.

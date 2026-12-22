@@ -5,7 +5,16 @@ from __future__ import annotations
 from homeassistant.const import Platform
 
 DOMAIN = "ma_tournee"
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.EVENT, Platform.SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.EVENT,
+    Platform.NUMBER,
+    Platform.SENSOR,
+]
+
+# Objectifs du jour (0 = pas d'objectif).
+GOAL_TIPS = "objectif_pourboires"
+GOAL_STOPS = "objectif_arrets"
 
 CONF_TRACKER = "tracker"
 CONF_STOP_MINUTES = "stop_minutes"
@@ -59,6 +68,6 @@ ISSUE_WORK_ZONE_MISSING = "work_zone_missing"
 FRONTEND_URL_BASE = f"/{DOMAIN}_static"
 CARD_FILENAME = "ma-tournee-card.js"
 CARD_URL = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}"
-CARD_VERSION = "1.6.1"
+CARD_VERSION = "1.7.0"
 
 STORAGE_VERSION = 1

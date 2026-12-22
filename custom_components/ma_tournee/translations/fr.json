@@ -72,6 +72,9 @@
       },
       "en_trajet": {
         "name": "Trajet maison ↔ travail"
+      },
+      "objectif_atteint": {
+        "name": "Objectif du jour atteint"
       }
     },
     "event": {
@@ -163,6 +166,14 @@
       },
       "trajet_distance_mois": {
         "name": "Trajet maison ↔ travail ce mois-ci"
+      }
+    },
+    "number": {
+      "objectif_pourboires": {
+        "name": "Objectif de pourboires"
+      },
+      "objectif_arrets": {
+        "name": "Objectif d'arrêts"
       }
     }
   },

@@ -12,6 +12,12 @@
         "state": {
           "off": "mdi:home-switch-outline"
         }
+      },
+      "objectif_atteint": {
+        "default": "mdi:trophy-outline",
+        "state": {
+          "on": "mdi:trophy"
+        }
       }
     },
     "event": {
@@ -103,6 +109,14 @@
       },
       "trajet_distance_mois": {
         "default": "mdi:calendar-month-outline"
+      }
+    },
+    "number": {
+      "objectif_pourboires": {
+        "default": "mdi:hand-coin"
+      },
+      "objectif_arrets": {
+        "default": "mdi:flag-checkered"
       }
     }
   },

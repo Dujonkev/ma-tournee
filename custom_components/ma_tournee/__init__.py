@@ -178,6 +178,8 @@ class TourManager:
     """Relie le traceur Home Assistant à la logique de tournée."""
 
     def __init__(self, hass: HomeAssistant, entry: TourConfigEntry) -> None:
+        # Objectifs du jour, tenus à jour par les entités « number ».
+        self.goals: dict[str, float] = {}
         self.hass = hass
         self.entry = entry
         self._store: Store[dict[str, Any]] = Store(
@@ -449,6 +451,11 @@ class TourManager:
             "history": history,
             "history_total": len(s.history),
         }
+
+    @callback
+    def notify(self) -> None:
+        """Rafraîchit les entités (objectif modifié)."""
+        self._notify()
 
     @callback
     def _notify(self) -> None:
