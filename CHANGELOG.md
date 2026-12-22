@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.7.1
+
+- **Correction** : le plan s'affiche de nouveau. OpenStreetMap renvoyait une image « Access blocked » à la place du fond de carte.
+
 ## 1.7.0
 
 - **Objectifs du jour dans Home Assistant** : deux réglages « Objectif de pourboires » et « Objectif d'arrêts », et un capteur « Objectif du jour atteint » pour tes automatisations.

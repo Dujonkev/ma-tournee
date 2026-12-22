@@ -1038,6 +1038,8 @@ class MaTourneeCard extends HTMLElement {
         });
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 19,
+          // Sans en-tête Referer, OpenStreetMap renvoie une image « Access blocked ».
+          referrerPolicy: "strict-origin-when-cross-origin",
           attribution: "&copy; OpenStreetMap",
         }).addTo(this._map);
         this._mapLayerGroup = L.layerGroup().addTo(this._map);
