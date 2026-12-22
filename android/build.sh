@@ -13,15 +13,15 @@ KEYSTORE="${KEYSTORE:-ma-tournee.keystore}"
 KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD:-matournee}"
 VERSION=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
 
-rm -rf "$OUT" && mkdir -p "$OUT/res" "$OUT/classes" "$OUT/dex"
+rm -rf "$OUT" && mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest AndroidManifest.xml \
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest AndroidManifest.xml --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 35 "$OUT/res.zip"
 
 javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 \
   -bootclasspath "$JAR:$BT/core-lambda-stubs.jar" -classpath "$JAR" \
-  -d "$OUT/classes" $(find src -name '*.java')
+  -d "$OUT/classes" $(find src "$OUT/gen" -name '*.java')
 "$BT/d8" --release --min-api 26 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
