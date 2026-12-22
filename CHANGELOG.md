@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 1.6.0
+
+- **Carte Lovelace intégrée** avec plan Leaflet embarqué.
+- **Nouveaux capteurs** : activité de tournée, distance et durée de la tournée en cours, arrêts et pourboires moyens par heure, distance moyenne par livraison.
+- **Nouvelles actions** : modifier ou supprimer un arrêt, supprimer une tournée, reclasser la dernière tournée en trajet, **exporter une tournée en GPX**.
+- **Reconfigurer le traceur** sans supprimer l'intégration, et **réparations** si le traceur ou la zone de travail n'existe plus.
+- **Application Android** : jeton chiffré sur le téléphone et file d'attente hors ligne (les actions sont envoyées au retour du réseau).
+- Icônes pour toutes les entités, textes français et anglais complets.
+
 ## 1.5.0 — totaux du mois et carnet de clients
 
 - **Correction** : un simple retour du travail commencé juste après minuit (avant 1 h en hiver, 2 h en été) comptait une tournée en trop. Les dates sont maintenant comparées en heure locale.
