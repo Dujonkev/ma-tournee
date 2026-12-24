@@ -7,7 +7,7 @@ Petite application Android (Java, sans dépendance externe) pour piloter l'inté
 - **Tournée** : démarrer et terminer, **livraison express** en un appui, arrêt détaillé (type, client, note, pourboire), chrono, rythme, plan du trajet et objectif du jour ;
 - **Historique** : mois par mois, plan et arrêts de chaque tournée, modification, suppression, reclassement en trajet, export **GPX** et **CSV** (avec protection contre l'injection de formules) ;
 - **Stats** : pourboires, arrêts, km et heures sur 7 jours, 30 jours ou 12 mois, avec bilan à partager ;
-- **Clients** : carnet chiffré (nom, téléphone, adresse, codes, note, pourboires), appel, SMS prêts à envoyer, itinéraire, ajout aux contacts, et clients déjà livrés à proximité proposés à l'ajout d'un arrêt ;
+- **Clients** : carnet chiffré (nom, téléphone, adresse, codes, note, pourboires), appel, SMS prêts à envoyer, itinéraire, import et synchronisation avec les contacts du téléphone, et clients déjà livrés à proximité proposés à l'ajout d'un arrêt ;
 - **notification** pendant la tournée et **raccourcis** (appui long sur l'icône) ;
 - **widgets** pour l'écran d'accueil : tournée, pourboires du jour et livraison express ;
 - **hors ligne** : dernières données consultables, actions `start_tour`, `add_stop` et `end_tour` gardées et envoyées au retour du réseau (Home Assistant note alors l'heure de l'envoi).
@@ -17,9 +17,14 @@ Elle utilise l'API REST **HTTPS** de Home Assistant avec un jeton d'accès longu
 ## Carnet de clients et vie privée
 
 - Le carnet reste dans l'appli : téléphone, adresse, codes, position et historique ne sont **jamais envoyés à Home Assistant**. Seul le nom choisi pour un arrêt l'est, comme un nom tapé à la main.
-- « Enregistrer dans mes contacts » ouvre la fiche préremplie de l'appli Contacts, sans demander l'accès aux contacts. Les codes et les pourboires n'y sont ajoutés que si la case est cochée : la note d'un contact peut être synchronisée et lue par d'autres applis.
+- L'accès aux contacts n'est demandé que si vous touchez **Importer** ou **Synchroniser**. Seuls le nom, le numéro et l'adresse des clients reliés sont échangés ; les codes, notes et pourboires restent dans l'appli. Vos contacts peuvent être copiés par Android sur votre compte Google ou Samsung.
+- « Enregistrer dans mes contacts » ouvre la fiche préremplie de l'appli Contacts. Les codes et les pourboires n'y sont ajoutés que si la case est cochée : la note d'un contact peut être synchronisée et lue par d'autres applis.
 - Désinstaller l'appli efface le carnet : utilisez **Sauvegarder** et **Restaurer**. Le fichier n'est pas chiffré.
 - Ce sont des données personnelles : prévenez les clients, ne notez que l'utile et supprimez une fiche sur demande.
+
+## Contacts du téléphone
+
+![Clients, import et synchronisation](../docs/appli-contacts.png)
 
 ## Widgets
 
