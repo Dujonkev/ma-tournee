@@ -113,12 +113,16 @@ Besoin de changer de téléphone ou de traceur GPS ? Utilise **Reconfigurer** su
 
 ![Nouvelle icône et widgets de l'écran d'accueil](docs/appli-widgets.png)
 
+![Import et synchronisation des contacts](docs/appli-contacts.png)
+
 L'appli **Ma tournée** pour Android pilote l'intégration depuis le téléphone :
 
 - **Démarrer** et **terminer** une tournée d'un bouton (une tournée démarrée à la main ne se termine qu'à la main, même en repassant au travail) ;
 - **Ajouter un arrêt** avec la **position du téléphone** et tes infos : type (livraison, retrait, pause…), nom ou n° de commande, note (étage, code…), pourboire ;
 - voir la tournée en cours (chrono, km, arrêts, pourboires) et les totaux du jour, de la semaine et du mois ;
-- tenir un **carnet de clients** gardé sur le téléphone (nom, numéro, adresse, codes, pourboires) importés et synchronisés avec tes contacts ;
+- tenir un **carnet de clients** gardé sur le téléphone (nom, numéro, adresse, codes, pourboires) ;
+- **importer tes contacts** ou les **synchroniser** dans les deux sens (nom, numéro, adresse), et supprimer plusieurs clients d'un coup. Les codes, notes et pourboires ne sont jamais écrits dans tes contacts par la synchronisation ;
+- **trois widgets** pour l'écran d'accueil : Tournée, Pourboires du jour et Livraison express ;
 - **historique** de toutes les tournées, jour par jour, avec le détail de chaque arrêt et son emplacement sur la carte ;
 - **export CSV** de toutes les données (tournées et arrêts).
 
