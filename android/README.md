@@ -9,6 +9,7 @@ Petite application Android (Java, sans dépendance externe) pour piloter l'inté
 - **Stats** : pourboires, arrêts, km et heures sur 7 jours, 30 jours ou 12 mois, avec bilan à partager ;
 - **Clients** : carnet chiffré (nom, téléphone, adresse, codes, note, pourboires), appel, SMS prêts à envoyer, itinéraire, ajout aux contacts, et clients déjà livrés à proximité proposés à l'ajout d'un arrêt ;
 - **notification** pendant la tournée et **raccourcis** (appui long sur l'icône) ;
+- **widgets** pour l'écran d'accueil : tournée, pourboires du jour et livraison express ;
 - **hors ligne** : dernières données consultables, actions `start_tour`, `add_stop` et `end_tour` gardées et envoyées au retour du réseau (Home Assistant note alors l'heure de l'envoi).
 
 Elle utilise l'API REST **HTTPS** de Home Assistant avec un jeton d'accès longue durée (chiffré au repos via Android Keystore) et nécessite Ma tournée **1.6.0 ou plus**.
@@ -19,6 +20,16 @@ Elle utilise l'API REST **HTTPS** de Home Assistant avec un jeton d'accès longu
 - « Enregistrer dans mes contacts » ouvre la fiche préremplie de l'appli Contacts, sans demander l'accès aux contacts. Les codes et les pourboires n'y sont ajoutés que si la case est cochée : la note d'un contact peut être synchronisée et lue par d'autres applis.
 - Désinstaller l'appli efface le carnet : utilisez **Sauvegarder** et **Restaurer**. Le fichier n'est pas chiffré.
 - Ce sont des données personnelles : prévenez les clients, ne notez que l'utile et supprimez une fiche sur demande.
+
+## Widgets
+
+![Nouvelle icône et widgets de l'écran d'accueil](../docs/appli-widgets.png)
+
+Dans l'appli : **Réglages → Widgets de l'écran d'accueil**, puis choisissez-en un. Ou, sur l'écran d'accueil : appui long → **Widgets**.
+
+Android limite l'actualisation en arrière-plan à une fois toutes les 15 minutes environ, parfois moins si l'économie de batterie est active. Le bouton ↻ force la mise à jour. Les boutons d'action ouvrent l'appli, qui a besoin d'être au premier plan pour lire la position du téléphone.
+
+Les données affichées sont une petite copie chiffrée, sans trajet ni position.
 
 ## Installation
 

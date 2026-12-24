@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical" android:clipToOutline="true" android:background="@drawable/w_hero" android:contentDescription="Livraison express">
+    <ImageView android:id="@+id/quick_icon" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_bolt" android:tint="#FFFFFFFF" android:importantForAccessibility="no" />
+    <TextView android:id="@+id/quick_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Express" android:textSize="12sp" android:textColor="#FFFFFFFF" android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="3dp" />
+</LinearLayout>

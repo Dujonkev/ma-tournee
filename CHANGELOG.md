@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 1.8.0 — application Android 2.1
+
+- **Trois widgets pour l'écran d'accueil** :
+  - **Tournée** : chrono, km, arrêts et pourboires, avec les boutons Express, Arrêt et Démarrer / Terminer ;
+  - **Pourboires du jour** : montant, objectif et total de la semaine, en clair ou en sombre ;
+  - **Livraison express** : un seul bouton.
+- Les widgets s'actualisent toutes les 15 minutes environ, à chaque action dans l'appli, ou avec leur bouton ↻. Hors ligne, ils gardent les dernières données et leur heure.
+- **Ajout en un appui** : Réglages → « Widgets de l'écran d'accueil ».
+- **Nouvelle icône** : un scooter de livraison, compatible avec les icônes à thème d'Android 13 et plus.
+
 ## 1.7.2
 
 - **Correction** : une livraison ajoutée à la main n'est plus comptée deux fois quand le GPS avait déjà détecté l'arrêt au même endroit.

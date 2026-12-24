@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_tour">Tournée</string>
+    <string name="widget_tour_desc">Chrono, km, arrêts et pourboires, avec livraison express.</string>
+    <string name="widget_day">Pourboires du jour</string>
+    <string name="widget_day_desc">Pourboires du jour, objectif et total de la semaine.</string>
+    <string name="widget_quick">Livraison express</string>
+    <string name="widget_quick_desc">Un appui pour enregistrer une livraison.</string>
+</resources>
