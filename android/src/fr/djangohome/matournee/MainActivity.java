@@ -6,7 +6,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ComponentName;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
@@ -315,7 +318,9 @@ public class MainActivity extends Activity {
         intent.removeExtra("key");
     }
 
-    private String commandKey() {
+    private String commandKey() { return commandKey(prefs); }
+
+    private static String commandKey(SharedPreferences prefs) {
         String key = prefs.getString("command_key", "");
         if (key.isEmpty()) {
             key = UUID.randomUUID().toString();
@@ -324,10 +329,13 @@ public class MainActivity extends Activity {
         return key;
     }
 
-    private Intent commandIntent(String what) {
-        return new Intent(this, MainActivity.class).setAction("fr.djangohome.matournee." + what)
+    private Intent commandIntent(String what) { return commandIntent(this, what); }
+
+    /** Ordre signé par la clé de l'installation : raccourcis, notification et widgets. */
+    static Intent commandIntent(Context c, String what) {
+        return new Intent(c, MainActivity.class).setAction("fr.djangohome.matournee." + what)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra("do", what).putExtra("key", commandKey());
+                .putExtra("do", what).putExtra("key", commandKey(Widgets.prefs(c)));
     }
 
     private void runPendingCommand() {
@@ -337,6 +345,7 @@ public class MainActivity extends Activity {
         selectTab("clients".equals(what) ? CLIENTS : TOUR);
         if ("quick".equals(what)) quickDelivery();
         else if ("stop".equals(what)) addStop();
+        else if ("start".equals(what) || "end".equals(what)) toggleTour("start".equals(what));
     }
 
     /** Raccourcis de l'icône (appui long). */
@@ -358,6 +367,7 @@ public class MainActivity extends Activity {
 
     /** Notification pendant une tournée : chrono et ajout d'un arrêt sans chercher l'appli. */
     private void updateNotification() {
+        updateWidgets();
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
         JSONObject cur = current();
@@ -375,6 +385,20 @@ public class MainActivity extends Activity {
                 .addAction(new Notification.Action.Builder(null, "⚡ Express", command(1, "quick")).build())
                 .addAction(new Notification.Action.Builder(null, "＋ Arrêt", command(2, "stop")).build())
                 .build());
+    }
+
+    private void updateWidgets() {
+        if (data == null || io.isShutdown() || !Widgets.needsData(this)) return;
+        JSONObject snapshot = Widgets.snapshot(data);
+        Context app = getApplicationContext();
+        io.execute(() -> Widgets.save(app, snapshot));
+    }
+
+    /** Propose de poser un widget sur l'écran d'accueil, sans passer par le menu du téléphone. */
+    private void pinWidget(int index) {
+        AppWidgetManager m = getSystemService(AppWidgetManager.class);
+        if (m == null || !m.requestPinAppWidget(new ComponentName(this, Widgets.ALL[index]), null, null))
+            toast("Appuie longuement sur l'écran d'accueil, puis choisis Widgets");
     }
 
     private PendingIntent command(int code, String what) {
@@ -697,6 +721,36 @@ public class MainActivity extends Activity {
                 if (loc != null) body.put("latitude", loc.getLatitude()).put("longitude", loc.getLongitude());
                 send("start_tour", body, "Tournée démarrée");
             } catch (Exception e) { toast(e.getMessage()); }
+        });
+    }
+
+    /** Bouton d'un widget, peut-être en retard sur la réalité : on relit la tournée avant d'agir. */
+    private void toggleTour(boolean start) {
+        if (busy) return;
+        busy = true;
+        setStatus("Vérification…", k.muted);
+        io.execute(() -> {
+            JSONObject got = null;
+            try {
+                got = action("get_tours", new JSONObject().put("limit", HISTORY_LIMIT), true);
+            } catch (Exception ignored) { }  // hors ligne : on se fie aux dernières données
+            JSONObject fresh = got;
+            ui.post(() -> {
+                busy = false;
+                if (!canShowUi()) return;
+                if (fresh != null) {
+                    data = fresh;
+                    fromCache = false;
+                    dataHash = fresh.toString().hashCode();
+                    render(true);
+                    updateNotification();
+                }
+                setStatus(fresh != null ? "À jour" : "Hors ligne · dernières données connues", fresh != null ? k.muted : k.warn);
+                if (start && current() != null) toast("Une tournée est déjà en cours");
+                else if (!start && current() == null) toast("Aucune tournée en cours");
+                else if (start) startTour();
+                else endTour();
+            });
         });
     }
 
@@ -1765,6 +1819,12 @@ public class MainActivity extends Activity {
             TextView t = k.text("« Avec les rues » télécharge le fond de carte depuis OpenStreetMap, qui voit donc la zone affichée.", 12.5f, k.muted, false);
             t.setPadding(k.dp(4), k.dp(8), 0, 0);
             s.body.addView(t);
+            s.body.addView(k.section("Widgets de l'écran d'accueil", null, null));
+            for (int i = 0; i < Widgets.NAMES.length; i++) {
+                int index = i;
+                if (i > 0) k.space(s.body, 8);
+                s.body.addView(k.button(R.drawable.ic_add, Widgets.NAMES[i], Kit.TONAL, () -> pinWidget(index)), Kit.fill());
+            }
             s.body.addView(k.section("Connexion", null, null));
         }
         s.body.addView(k.text("Il faut l'adresse HTTPS de ton Home Assistant et un jeton d'accès longue durée.\n"
@@ -1786,7 +1846,7 @@ public class MainActivity extends Activity {
                 SharedPreferences.Editor e = prefs.edit();
                 String entry = entryField.getText().toString().trim();
                 if (!u.equals(prefs.getString("url", DEFAULT_URL)) || !entry.equals(entryId())) {
-                    e.remove("last_data");
+                    e.remove("last_data").remove("widget_data");
                     data = null;
                 }
                 e.putString("url", u).putString("entry_id", entry).putString("theme", themes[theme[0]]).putBoolean("map_tiles", tiles[0] == 0);
@@ -1797,6 +1857,8 @@ public class MainActivity extends Activity {
                 return;
             }
             s.dialog.dismiss();
+            Widgets.update(this);
+            Widgets.syncNow(this);
             if (!themes[theme[0]].equals(before)) { recreate(); return; }
             render(true);
             flushOfflineQueue(false);

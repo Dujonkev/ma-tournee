@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="w_radius">26dp</dimen>
+    <color name="w_hero_button">#A81E4F</color>
+    <color name="w_accent">#C2410C</color>
+    <color name="w_surface">#FFFFFF</color>
+    <color name="w_text">#1E1730</color>
+    <color name="w_muted">#6B6078</color>
+    <color name="w_track">#F1EAE7</color>
+    <color name="w_good">#1B7F4B</color>
+    <color name="w_bad">#C62839</color>
+</resources>
