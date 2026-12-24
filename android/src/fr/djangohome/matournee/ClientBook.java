@@ -46,6 +46,11 @@ final class ClientBook {
         }
         double lat = raw.optDouble("lat", Double.NaN), lon = raw.optDouble("lon", Double.NaN);
         if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) c.put("lat", lat).put("lon", lon);
+        // Lien avec un contact du téléphone, et dernières valeurs vues des deux côtés.
+        if (!raw.optString("contact").isEmpty()) {
+            c.put("contact", raw.optString("contact"));
+            if (raw.optJSONObject("seen") != null) c.put("seen", raw.optJSONObject("seen"));
+        }
         return c.put("visits", visits);
     }
 
@@ -61,6 +66,8 @@ final class ClientBook {
     }
 
     int size() { return clients.size(); }
+
+    List<JSONObject> all() { return clients; }
 
     JSONObject find(String id) {
         for (JSONObject c : clients) if (c.optString("id").equals(id)) return c;
@@ -143,7 +150,7 @@ final class ClientBook {
         return found;
     }
 
-    private static String fold(String s) {
+    static String fold(String s) {
         return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
     }
 }

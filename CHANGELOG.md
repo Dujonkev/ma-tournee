@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 1.9.0 — application Android 2.2
+
+- **Importer les contacts du téléphone** : liste à cocher, avec recherche et filtre « Avec adresse ». Les doublons et les clients déjà dans le carnet sont masqués. Une note « Codes : … » remplit les codes.
+- **Synchronisation avec les contacts**, automatique ou à la main : nom, numéro et adresse passent dans les deux sens. Un client déjà dans le carnet est relié à son contact par son numéro.
+- Au choix, l'appli crée aussi dans le téléphone les clients qui n'y sont pas.
+- Rien n'est supprimé d'un côté parce qu'il l'est de l'autre. **Les codes, notes et pourboires ne sont jamais écrits dans les contacts** par la synchronisation.
+- **Supprimer plusieurs clients** d'un coup, avec recherche, filtre « Jamais livrés » et « Tout cocher ».
+
 ## 1.8.0 — application Android 2.1
 
 - **Trois widgets pour l'écran d'accueil** :

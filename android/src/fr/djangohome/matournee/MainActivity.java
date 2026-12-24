@@ -86,6 +86,8 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT_CSV = 45;
     private static final int REQ_NOTIFICATIONS = 46;
     private static final int REQ_EXPORT_GPX = 47;
+    private static final int REQ_CONTACTS = 48;
+    private static final long CONTACTS_MS = 10 * 60_000;  // synchro automatique des contacts
     private static final long REFRESH_MS = 30_000;
     private static final int HISTORY_LIMIT = 500;  // premier chargement, puis après chaque saisie
     private static final int RECENT_LIMIT = 3;     // actualisation automatique
@@ -138,6 +140,8 @@ public class MainActivity extends Activity {
     private boolean busy = false;
     private boolean resumed = false;
     private Runnable pendingLocationAction;
+    private Runnable pendingContactsAction;
+    private boolean syncingContacts = false;
 
     // Suivi de la demande de localisation en cours pour annulation propre dans onPause/onDestroy.
     private Runnable activeLocationFallback;
@@ -228,6 +232,7 @@ public class MainActivity extends Activity {
         ui.postDelayed(autoRefresh, REFRESH_MS);
         ui.post(ticker);
         ui.post(this::runPendingCommand);
+        autoSyncContacts(CONTACTS_MS);
     }
 
     @Override
@@ -1473,11 +1478,19 @@ public class MainActivity extends Activity {
         });
         content.addView(list, Kit.fill());
 
+        content.addView(k.section("Contacts du téléphone", null, null));
+        content.addView(k.row(k.button(R.drawable.ic_person_add, "Importer", Kit.TONAL, () -> withContacts(this::importContacts)),
+                k.button(R.drawable.ic_refresh, "Synchroniser", Kit.TONAL, this::syncSheet)), Kit.fill());
+        space(10);
+        content.addView(k.text(contactsStatus(), 12.5f, k.muted, false));
+
         content.addView(k.section("Sauvegarde", null, null));
         content.addView(k.row(k.button(R.drawable.ic_file_upload, "Sauvegarder", Kit.TONAL, () -> Sheet.confirm(k, "Sauvegarder les clients ?",
                 "Le fichier exporté n'est pas chiffré : il contient les coordonnées et les codes d'immeuble. Range-le dans un endroit privé.",
                 "Choisir où", false, () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_BACKUP))),
                 k.button(R.drawable.ic_file_download, "Restaurer", Kit.TONAL, () -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_RESTORE))), Kit.fill());
+        space(10);
+        content.addView(k.button(R.drawable.ic_delete, "Supprimer plusieurs clients", Kit.DANGER, this::deleteClients), Kit.fill());
         space(10);
         content.addView(k.text("Le carnet reste chiffré sur ce téléphone. Il est effacé si tu désinstalles l'appli : pense à le sauvegarder.", 12.5f, k.muted, false));
     }
@@ -1586,6 +1599,7 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < fields.length; i++) values.put(ClientBook.FIELDS[i], fields[i].getText().toString());
                 JSONObject saved = clients.save(values);
                 saveClients();
+                autoSyncContacts(0);
                 s.dialog.dismiss();
                 if (onSaved != null) onSaved.done(saved);
                 else clientSheet(saved.optString("id"));
@@ -1640,7 +1654,8 @@ public class MainActivity extends Activity {
             }
         }
         k.space(s.body, 10);
-        s.body.addView(k.button(R.drawable.ic_contacts, "Enregistrer dans mes contacts", Kit.GHOST, () -> addToContacts(c)), Kit.fill());
+        if (c.optString("contact").isEmpty()) s.body.addView(k.button(R.drawable.ic_contacts, "Enregistrer dans mes contacts", Kit.GHOST, () -> addToContacts(c)), Kit.fill());
+        else s.body.addView(k.text("Relié à un contact du téléphone", 12.5f, k.muted, false));
         s.footer(k.button(R.drawable.ic_delete, "Supprimer", Kit.DANGER, () -> Sheet.confirm(k, "Supprimer " + c.optString("name") + " ?",
                 "Ses infos et son historique seront effacés de l'appli. Un contact déjà enregistré dans le téléphone n'est pas touché.", "Supprimer", true,
                 () -> { s.dialog.dismiss(); clients.remove(id); saveClients(); })),
@@ -1682,6 +1697,276 @@ public class MainActivity extends Activity {
     }
 
     /** Ouvre la fiche « nouveau contact » préremplie : aucune permission d'accès aux contacts. */
+    // ------------------------------------------------------------------ contacts du téléphone
+
+    private boolean contactsAllowed() {
+        return checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void withContacts(Runnable then) {
+        if (contactsAllowed()) { then.run(); return; }
+        pendingContactsAction = then;
+        requestPermissions(new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS}, REQ_CONTACTS);
+    }
+
+    private String contactsStatus() {
+        int linked = 0;
+        for (JSONObject c : clients.all()) if (!c.optString("contact").isEmpty()) linked++;
+        long at = prefs.getLong("contacts_at", 0);
+        if (at == 0) return "Choisis les contacts à ajouter au carnet, puis garde les deux à jour.";
+        return plural(linked, "client") + (linked > 1 ? " reliés" : " relié") + " · dernière synchro "
+                + Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM à HH:mm", FR))
+                + (prefs.getBoolean("contacts_auto", false) ? " · automatique" : "");
+    }
+
+    private void importContacts() {
+        toast("Lecture des contacts…");
+        io.execute(() -> {
+            try {
+                List<ContactSync.Entry> all = new PhoneContacts(getContentResolver()).read();
+                ui.post(() -> { if (canShowUi()) pickContacts(ContactSync.candidates(all, clients.all()), all.size()); });
+            } catch (Exception e) {
+                ui.post(() -> { if (canShowUi()) toast("Contacts illisibles : " + e.getMessage()); });
+            }
+        });
+    }
+
+    private void pickContacts(List<ContactSync.Entry> list, int total) {
+        if (list.isEmpty()) { toast(total == 0 ? "Aucun contact dans le téléphone" : "Tous tes contacts sont déjà dans le carnet"); return; }
+        List<Choice> choices = new ArrayList<>();
+        for (ContactSync.Entry e : list) {
+            String phone = e.get("phone", "");
+            choices.add(new Choice(e, e.name.isEmpty() ? phone : e.name, e.address.isEmpty() ? phone : phone.isEmpty() ? e.address : phone + " · " + e.address,
+                    e.name + " " + e.address + " " + e.note, TextUtils.join(" ", e.phones.keySet()), !e.address.isEmpty()));
+        }
+        pickMany("Importer des contacts", plural(list.size(), "contact") + (list.size() > 1 ? " proposés" : " proposé")
+                + ". Les doublons et ceux déjà dans le carnet sont masqués. Coche seulement tes clients.", "Avec adresse", "Importer", false, choices, chosen -> {
+            int added = 0;
+            try {
+                for (Choice c : chosen) { clients.save(ContactSync.client((ContactSync.Entry) c.what)); added++; }
+            } catch (Exception e) { toast(e.getMessage()); }
+            prefs.edit().putLong("contacts_at", System.currentTimeMillis()).apply();
+            saveClients();
+            toast(plural(added, "client") + (added > 1 ? " ajoutés" : " ajouté"));
+            if (!prefs.contains("contacts_auto")) syncSheet();
+        });
+    }
+
+    private void deleteClients() {
+        if (clients.size() == 0) { toast("Le carnet est déjà vide"); return; }
+        List<Choice> choices = new ArrayList<>();
+        for (JSONObject c : clients.search("")) {
+            int visits = c.optJSONArray("visits").length();
+            String sub = c.optString("address").isEmpty() ? c.optString("phone") : c.optString("address");
+            choices.add(new Choice(c, c.optString("name"), visits > 0 ? plural(visits, "livraison") + (sub.isEmpty() ? "" : " · " + sub) : sub,
+                    c.optString("name") + " " + c.optString("address") + " " + c.optString("codes") + " " + c.optString("note"), c.optString("phone"), visits == 0));
+        }
+        pickMany("Supprimer des clients", "Coche ceux à effacer du carnet. Les contacts du téléphone ne sont pas touchés.", "Jamais livrés", "Supprimer", true, choices, chosen -> {
+            int visited = 0;
+            for (Choice c : chosen) if (!c.special) visited++;
+            Sheet.confirm(k, "Supprimer " + plural(chosen.size(), "client") + " ?", (visited > 0 ? "Dont " + visited + " avec un historique de livraisons et de pourboires. " : "")
+                    + "C'est définitif : fais d'abord une sauvegarde si tu as un doute.", "Supprimer", true, () -> {
+                for (Choice c : chosen) clients.remove(((JSONObject) c.what).optString("id"));
+                saveClients();
+                toast(plural(chosen.size(), "client") + (chosen.size() > 1 ? " supprimés" : " supprimé"));
+            });
+        });
+    }
+
+    /** Une ligne à cocher ; « special » répond au filtre du milieu. */
+    private static final class Choice {
+        final Object what;
+        final String title, sub, text, phones;
+        final boolean special;
+
+        Choice(Object what, String title, String sub, String text, String phones, boolean special) {
+            this.what = what;
+            this.title = title;
+            this.sub = sub;
+            this.text = ClientBook.fold(text);
+            this.phones = phones.replaceAll("[^0-9 ]", "");
+            this.special = special;
+        }
+    }
+
+    private interface Chosen { void done(List<Choice> chosen); }
+
+    /** Liste à cocher avec recherche, filtre et « Tout cocher » sur ce qui est affiché. */
+    private void pickMany(String title, String intro, String special, String verb, boolean danger, List<Choice> list, Chosen then) {
+        Sheet s = new Sheet(k, title);
+        s.body.addView(k.text(intro, 14, k.muted, false));
+        Set<Choice> chosen = new HashSet<>();
+        String[] query = {""};
+        int[] filter = {0}, limit = {CLIENT_PAGE};
+        LinearLayout rows = k.vertical();
+        LinearLayout tools = k.horizontal();
+        TextView[] action = new TextView[1];
+        Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            List<Choice> shown = new ArrayList<>();
+            String q = ClientBook.fold(query[0]), digits = ContactSync.key(query[0]);
+            for (Choice c : list) {
+                if (filter[0] == 1 && !c.special || filter[0] == 2 && !chosen.contains(c)) continue;
+                if (q.isEmpty() || c.text.contains(q) || digits.length() >= 3 && c.phones.replace(" ", "").contains(digits)) shown.add(c);
+            }
+            boolean every = !shown.isEmpty() && chosen.containsAll(shown);
+            tools.removeAllViews();
+            tools.addView(k.text(plural(shown.size(), "fiche"), 13.5f, k.muted, false), Kit.weight());
+            if (!shown.isEmpty()) tools.addView(k.small(every ? "Tout décocher" : "Tout cocher", k.accent, () -> {
+                if (every) chosen.removeAll(shown); else chosen.addAll(shown);
+                fill[0].run();
+            }));
+            rows.removeAllViews();
+            for (int i = 0; i < Math.min(limit[0], shown.size()); i++) {
+                Choice c = shown.get(i);
+                if (i > 0) rows.addView(k.divider());
+                LinearLayout row = k.horizontal();
+                row.setPadding(0, k.dp(6), 0, k.dp(6));
+                CheckBox box = new CheckBox(this);
+                box.setButtonTintList(ColorStateList.valueOf(danger ? k.bad : k.accent));
+                box.setChecked(chosen.contains(c));
+                box.setClickable(false);
+                box.setFocusable(false);
+                row.addView(box);
+                LinearLayout col = k.vertical();
+                col.setPadding(k.dp(8), 0, 0, 0);
+                col.addView(k.text(c.title, 15.5f, k.text, true));
+                if (!c.sub.isEmpty()) {
+                    TextView t = k.text(c.sub, 13, k.muted, false);
+                    t.setSingleLine(true);
+                    t.setEllipsize(TextUtils.TruncateAt.END);
+                    col.addView(t);
+                }
+                row.addView(col, Kit.weight());
+                k.tap(row, c.title, () -> {
+                    if (!chosen.remove(c)) chosen.add(c);
+                    box.setChecked(chosen.contains(c));
+                    action[0].setText(verb + " " + chosen.size());
+                });
+                rows.addView(row, Kit.fill());
+            }
+            if (shown.size() > limit[0]) rows.addView(k.button(R.drawable.ic_expand_more, "Afficher plus (" + (shown.size() - limit[0]) + ")", Kit.TONAL, () -> {
+                limit[0] += CLIENT_PAGE;
+                fill[0].run();
+            }), Kit.fill());
+            action[0].setText(verb + " " + chosen.size());
+        };
+        EditText search = k.field(s.body, "Rechercher", null, InputType.TYPE_CLASS_TEXT);
+        search.setHint("Nom, rue, numéro ou note");
+        k.space(s.body, 10);
+        s.body.addView(k.liveChips(new String[]{"Tous", special, "Cochés"}, 0, i -> { filter[0] = i; limit[0] = CLIENT_PAGE; fill[0].run(); }));
+        k.space(s.body, 8);
+        s.body.addView(tools, Kit.fill());
+        s.body.addView(rows, Kit.fill());
+        LinearLayout go = k.button(danger ? R.drawable.ic_delete : R.drawable.ic_check, verb + " 0", danger ? Kit.DANGER : Kit.PRIMARY, () -> {
+            if (chosen.isEmpty()) { toast("Coche au moins une fiche"); return; }
+            List<Choice> picked = new ArrayList<>();
+            for (Choice c : list) if (chosen.contains(c)) picked.add(c);
+            s.dialog.dismiss();
+            then.done(picked);
+        });
+        action[0] = (TextView) go.getChildAt(1);
+        s.footer(k.button(0, "Annuler", Kit.TONAL, s.dialog::dismiss), go);
+        fill[0].run();
+        onTextChange(search, q -> { query[0] = q; limit[0] = CLIENT_PAGE; fill[0].run(); });
+        s.show();
+    }
+
+    private void syncSheet() {
+        Sheet s = new Sheet(k, "Synchroniser les contacts");
+        s.body.addView(k.text("Nom, numéro et adresse passent dans les deux sens entre le carnet et les contacts reliés. "
+                + "Un client est relié à son contact par son numéro.", 14.5f, k.text, false));
+        k.space(s.body, 6);
+        s.body.addView(k.text("• Les codes, notes et pourboires restent dans l'appli.\n• Rien n'est supprimé, ni ici ni dans le téléphone.\n"
+                + "• Changé des deux côtés : l'appli l'emporte.\n• Tes autres contacts ne sont pas ajoutés au carnet.", 13.5f, k.muted, false));
+        boolean[] auto = {prefs.getBoolean("contacts_auto", true)}, create = {prefs.getBoolean("contacts_create", false)};
+        s.body.addView(k.section("Quand", null, null));
+        s.body.addView(k.liveSegmented(new String[]{"Automatique", "À la main"}, auto[0] ? 0 : 1, i -> auto[0] = i == 0));
+        s.body.addView(k.section("Clients absents du téléphone", null, null));
+        s.body.addView(k.liveSegmented(new String[]{"Laisser", "Créer le contact"}, create[0] ? 1 : 0, i -> create[0] = i == 1));
+        TextView t = k.text("Tes contacts peuvent être copiés sur ton compte Google ou Samsung.", 12.5f, k.muted, false);
+        t.setPadding(k.dp(4), k.dp(8), 0, 0);
+        s.body.addView(t);
+        s.footer(k.button(R.drawable.ic_refresh, "Enregistrer et synchroniser", Kit.PRIMARY, () -> {
+            s.dialog.dismiss();
+            withContacts(() -> {
+                prefs.edit().putBoolean("contacts_auto", auto[0]).putBoolean("contacts_create", create[0]).apply();
+                syncContacts(true);
+            });
+        }));
+        s.show();
+    }
+
+    private void autoSyncContacts(long minimum) {
+        if (!prefs.getBoolean("contacts_auto", false) || !contactsAllowed()) return;
+        if (System.currentTimeMillis() - prefs.getLong("contacts_at", 0) >= minimum) syncContacts(false);
+    }
+
+    private void syncContacts(boolean manual) {
+        if (syncingContacts || io.isShutdown()) return;
+        syncingContacts = true;
+        if (manual) toast("Synchronisation…");
+        PhoneContacts phone = new PhoneContacts(getContentResolver());
+        boolean create = prefs.getBoolean("contacts_create", false);
+        io.execute(() -> {
+            try {
+                List<ContactSync.Entry> entries = phone.read();
+                ui.post(() -> applyContacts(phone, entries, create, manual));
+            } catch (Exception e) { contactsFailed(e, manual); }
+        });
+    }
+
+    /** Le carnet n'est modifié que sur le fil principal, le téléphone que sur celui d'arrière-plan. */
+    private void applyContacts(PhoneContacts phone, List<ContactSync.Entry> entries, boolean create, boolean manual) {
+        if (!canShowUi() || io.isShutdown()) { syncingContacts = false; return; }
+        ContactSync.Plan plan;
+        try { plan = ContactSync.plan(entries, clients.all(), true); }
+        catch (Exception e) { contactsFailed(e, manual); return; }
+        List<JSONObject> added = new ArrayList<>();
+        try { if (create) for (JSONObject c : plan.missing) added.add(new JSONObject(c.toString())); } catch (Exception ignored) { }
+        io.execute(() -> {
+            List<ContactSync.Change> written = new ArrayList<>();
+            int created = 0, failed = 0;
+            for (ContactSync.Change c : plan.writes) {
+                try { phone.write(c); written.add(c); } catch (Exception e) { failed++; }
+            }
+            for (JSONObject c : added) {
+                try { phone.create(c); created++; } catch (Exception e) { failed++; }
+            }
+            List<ContactSync.Entry> again = null;
+            if (created > 0) try { again = phone.read(); } catch (Exception ignored) { }
+            List<ContactSync.Entry> after = again;
+            int made = created, errors = failed;
+            ui.post(() -> {
+                syncingContacts = false;
+                if (!canShowUi()) return;
+                try {
+                    for (ContactSync.Change c : written) c.done();
+                    if (after != null) ContactSync.plan(after, clients.all(), false);  // relie les contacts créés
+                } catch (Exception e) { toast(e.getMessage()); }
+                prefs.edit().putLong("contacts_at", System.currentTimeMillis()).apply();
+                boolean visible = plan.changed() || !written.isEmpty() || made > 0;
+                if (manual || visible) saveClients();
+                else try { SecureStore.putString(prefs, "clients", clients.toJson()); } catch (Exception ignored) { }
+                List<String> parts = new ArrayList<>();
+                if (!plan.pulled.isEmpty()) parts.add(plan.pulled.size() + " mis à jour dans l'appli");
+                if (!written.isEmpty()) parts.add(written.size() + " dans le téléphone");
+                if (made > 0) parts.add(plural(made, "contact") + (made > 1 ? " créés" : " créé"));
+                if (errors > 0) parts.add(plural(errors, "échec"));
+                if (!parts.isEmpty()) toast("Contacts : " + TextUtils.join(", ", parts));
+                else if (manual) toast(plan.linked > 0 ? plural(plan.linked, "client") + (plan.linked > 1 ? " reliés" : " relié") : "Contacts déjà à jour");
+            });
+        });
+    }
+
+    private void contactsFailed(Exception e, boolean manual) {
+        ui.post(() -> {
+            syncingContacts = false;
+            if (manual && canShowUi()) toast("Synchronisation impossible : " + e.getMessage());
+        });
+    }
+
     private void addToContacts(JSONObject c) {
         Sheet s = new Sheet(k, "Enregistrer le contact");
         s.body.addView(k.text("Le nom, le téléphone et l'adresse seront préremplis. Il te restera à valider dans l'appli Contacts.", 15, k.text, false));
@@ -1970,6 +2255,13 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_CONTACTS) {
+            Runnable then = pendingContactsAction;
+            pendingContactsAction = null;
+            if (contactsAllowed()) { if (then != null) then.run(); }
+            else if (results.length > 0) toast("Autorise les contacts : réglages d'Android → Applis → Ma tournée → Autorisations");
+            return;
+        }
         if (code != REQ_LOCATION) return;
         boolean granted = false;
         for (int r : results) granted |= r == PackageManager.PERMISSION_GRANTED;
