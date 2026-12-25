@@ -9,6 +9,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.EVENT,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
 ]
 
@@ -21,6 +22,7 @@ CONF_STOP_MINUTES = "stop_minutes"
 CONF_CONSUMPTION = "consumption"
 CONF_MAX_ACCURACY = "max_accuracy"
 CONF_WORK_ZONE = "work_zone"
+CONF_VEHICLE = "vehicle"  # deux-roues choisi (entrée de Carnet deux-roues)
 ZONE_MARGIN_M = 60  # marge GPS autour des zones (parking…)
 
 DEFAULT_NAME = "Ma tournée"
@@ -36,6 +38,7 @@ WAY_HOME_FACTOR = 1.5  # retour = au plus 1,5× la ligne droite travail → mais
 WAY_HOME_MARGIN_M = 1000  # … plus 1 km de détour
 KEEP_FIX_MINUTES = 15  # dernière bonne position réutilisée si plus récente
 ACCURACY_FACTOR = 3  # position imprécise gardée si le déplacement vaut 3× l'imprécision
+SEND_DISTANCE_M = 100  # km envoyés au carnet du deux-roues par tranches
 MAX_HISTORY = 500  # tournées terminées conservées (avec leurs arrêts)
 MAX_NOTE_LENGTH = 500  # longueur maximale d'une note d'arrêt
 MAX_TRACK_POINTS = 300  # points GPS conservés par tournée pour la carte / GPX
@@ -68,6 +71,6 @@ ISSUE_WORK_ZONE_MISSING = "work_zone_missing"
 FRONTEND_URL_BASE = f"/{DOMAIN}_static"
 CARD_FILENAME = "ma-tournee-card.js"
 CARD_URL = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}"
-CARD_VERSION = "1.9.1"
+CARD_VERSION = "1.10.0"
 
 STORAGE_VERSION = 1

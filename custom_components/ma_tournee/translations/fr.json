@@ -175,6 +175,14 @@
       "objectif_arrets": {
         "name": "Objectif d'arrêts"
       }
+    },
+    "select": {
+      "deux_roues": {
+        "name": "Deux-roues utilisé",
+        "state": {
+          "original": "Traceur d'origine"
+        }
+      }
     }
   },
   "services": {
@@ -370,6 +378,9 @@
     },
     "no_history": {
       "message": "Aucune tournée terminée dans l'historique."
+    },
+    "tour_in_progress": {
+      "message": "Une tournée est en cours : termine-la avant de changer de deux-roues."
     }
   }
 }

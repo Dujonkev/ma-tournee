@@ -17,6 +17,7 @@ from .const import (
     CONF_MAX_ACCURACY,
     CONF_STOP_MINUTES,
     CONF_TRACKER,
+    CONF_VEHICLE,
     CONF_WORK_ZONE,
     DEFAULT_CONSUMPTION,
     DEFAULT_MAX_ACCURACY,
@@ -141,6 +142,9 @@ class TourOptionsFlow(OptionsFlow):
             # Mémoriser explicitement None quand la zone de travail est effacée
             # afin de ne pas retomber sur la valeur initiale de config_entry.data.
             options = dict(user_input)
+            # Choisi avec l'entité « Deux-roues utilisé », pas dans ce formulaire.
+            if vehicle := self.config_entry.options.get(CONF_VEHICLE):
+                options[CONF_VEHICLE] = vehicle
             options[CONF_WORK_ZONE] = user_input.get(CONF_WORK_ZONE) or None
             return self.async_create_entry(data=options)
         values = {**self.config_entry.data, **self.config_entry.options}

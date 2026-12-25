@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.10.0
+
+- **Choix du scooter** : avec l'intégration [Carnet deux-roues](https://github.com/Dujonkev/carnet-deux-roues) (1.2 ou plus récente), l'entité **Deux-roues utilisé** choisit quel scooter est suivi. Ma tournée prend son traceur et envoie les km au bon carnet.
+- Chaque tournée garde le nom du deux-roues utilisé.
+- Le choix est refusé pendant une tournée, pour ne pas mélanger deux scooters.
+
 ## 1.9.1
 
 - **Reconfigurer** : l'intégration ne se recharge plus deux fois de suite après la modification.

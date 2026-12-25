@@ -96,6 +96,8 @@ class Trip:
     month_seconds: float = 0.0
     # Tournée démarrée à la main (appli, action) plutôt que par le GPS.
     manual: bool = False
+    # Deux-roues utilisé, s'il a été choisi.
+    vehicle: str | None = None
     # Arrêts saisis à la main : heure, position et infos (note, pourboire…).
     deliveries: list[dict[str, Any]] = field(default_factory=list)
     # Trace GPS simplifiée [[lat, lon], …] pour la carte et l'export GPX.
@@ -267,11 +269,15 @@ class TourTracker:
         stop_minutes: float = 3,
         has_work: bool = False,
         on_event: Callable[[str, dict[str, Any]], None] | None = None,
+        on_distance: Callable[[float], None] | None = None,
+        vehicle: str | None = None,
     ) -> None:
         self.state = state or TourState()
         self.stop_minutes = stop_minutes
         self.has_work = has_work
         self._on_event = on_event
+        self._on_distance = on_distance
+        self.vehicle = vehicle
         # Fuseau local, donné par roll_periods : les heures stockées sont en UTC.
         self._tz: tzinfo | None = None
 
@@ -366,6 +372,8 @@ class TourTracker:
             self._add(commute_seconds=seconds)
 
     def _add_distance(self, meters: float) -> None:
+        if self.state.mode is not None and self._on_distance is not None:
+            self._on_distance(meters)
         if self.state.mode == MODE_TOUR:
             if self.state.current is not None:
                 self.state.current.distance_m += meters
@@ -560,7 +568,12 @@ class TourTracker:
             s.mode = MODE_TOUR if (from_work or not self.has_work) else MODE_COMMUTE
             if s.mode == MODE_TOUR:
                 start_lat, start_lon = (origin[0], origin[1]) if origin else (lat, lon)
-                s.current = Trip(start=now.isoformat(), start_lat=start_lat, start_lon=start_lon)
+                s.current = Trip(
+                    start=now.isoformat(),
+                    start_lat=start_lat,
+                    start_lon=start_lon,
+                    vehicle=self.vehicle,
+                )
                 self._add(trips=1)
                 self._record_track_point(start_lat, start_lon)
                 self._emit(EVENT_TOUR_STARTED, {"manual": False, "start": s.current.start})
@@ -670,7 +683,13 @@ class TourTracker:
                 lat, lon = s.last_lat, s.last_lon
         s.mode = MODE_TOUR
         s.manual_tour = True
-        s.current = Trip(start=now.isoformat(), start_lat=lat, start_lon=lon, manual=True)
+        s.current = Trip(
+            start=now.isoformat(),
+            start_lat=lat,
+            start_lon=lon,
+            manual=True,
+            vehicle=self.vehicle,
+        )
         self._add(trips=1)
         self._reset_position(lat, lon, now)
         # Attendre au point de départ n'est pas une livraison.
@@ -960,6 +979,23 @@ class TourTracker:
         if step >= MIN_MOVE_M and dt > 0 and step / dt * 3.6 <= MAX_SPEED_KMH:
             self._add_distance(step)
             self._record_track_point(lat, lon)
+
+    def change_tracker(self, now: datetime, place: str | None) -> None:
+        """Suit un autre traceur, hors tournée : oublie la position de l'ancien.
+
+        Déjà dehors, le nouveau n'ouvre pas de tournée avant d'être repassé à la
+        maison ou au travail : il est peut-être simplement garé ailleurs.
+        """
+        s = self.state
+        if s.mode == MODE_COMMUTE:
+            self._add_time(self._elapsed_since_last(now))
+            s.mode = None
+        s.last_place = place if place in (HOME, WORK) else AWAY
+        s.hold_auto = place not in (HOME, WORK)
+        s.last_lat = s.last_lon = s.last_fix_time = None
+        s.anchor_lat = s.anchor_lon = s.anchor_time = None
+        s.last_time = now.isoformat()
+        s.stop_counted = s.auto_stop_open = False
 
     def tick(self, now: datetime) -> bool:
         """Appelé régulièrement : fait avancer la durée et détecte les arrêts immobiles."""

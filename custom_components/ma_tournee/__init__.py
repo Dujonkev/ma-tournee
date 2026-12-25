@@ -45,6 +45,7 @@ from .const import (
     CONF_MAX_ACCURACY,
     CONF_STOP_MINUTES,
     CONF_TRACKER,
+    CONF_VEHICLE,
     CONF_WORK_ZONE,
     DEFAULT_CONSUMPTION,
     DEFAULT_MAX_ACCURACY,
@@ -56,6 +57,7 @@ from .const import (
     PLATFORMS,
     SAVE_DEBOUNCE_SECONDS,
     SAVE_FAST_DEBOUNCE_SECONDS,
+    SEND_DISTANCE_M,
     SERVICE_ADD_STOP,
     SERVICE_DELETE_STOP,
     SERVICE_DELETE_TOUR,
@@ -83,6 +85,7 @@ from .tracker import (
     haversine_m,
     trip_to_gpx,
 )
+from .vehicles import add_distance, vehicles
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -189,7 +192,12 @@ class TourManager:
             stop_minutes=self._opt(CONF_STOP_MINUTES, DEFAULT_STOP_MINUTES),
             has_work=bool(self.work_zone),
             on_event=self._emit_event,
+            on_distance=self._on_distance,
+            vehicle=vehicle.title if (vehicle := self._vehicle) else None,
         )
+        # Mètres pas encore envoyés au carnet du deux-roues choisi.
+        self._to_send = 0.0
+        self._watching: str | None = None
 
     def _opt(self, key: str, default: Any) -> Any:
         if key in self.entry.options:
@@ -198,7 +206,57 @@ class TourManager:
 
     @property
     def tracker_entity(self) -> str:
+        if vehicle := self._vehicle:
+            return str(vehicle.options["tracker"])
         return str(self.entry.data[CONF_TRACKER])
+
+    @property
+    def _vehicle(self) -> ConfigEntry | None:
+        return vehicles(self.hass).get(self.entry.options.get(CONF_VEHICLE) or "")
+
+    @property
+    def vehicle_id(self) -> str | None:
+        """Deux-roues choisi, s'il existe encore et a toujours un traceur."""
+        return vehicle.entry_id if (vehicle := self._vehicle) else None
+
+    @callback
+    def choose_vehicle(self, vehicle_id: str | None) -> None:
+        """Change de deux-roues ; l'intégration se recharge avec son traceur."""
+        if vehicle_id == self.vehicle_id:
+            return
+        self._send_distance(everything=True)
+        self._to_send = 0.0
+        # Avant d'enregistrer le choix : le rechargement sauvegarde aussitôt la tournée.
+        vehicle = vehicles(self.hass).get(vehicle_id or "")
+        tracker = vehicle.options["tracker"] if vehicle else self.entry.data[CONF_TRACKER]
+        if tracker != self.tracker_entity:
+            self.tracker.change_tracker(dt_util.utcnow(), self._position(tracker)[0])
+        options = {**self.entry.options, CONF_VEHICLE: vehicle_id}
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+
+    @callback
+    def vehicles_changed(self) -> None:
+        """Le traceur du deux-roues choisi a pu changer dans Carnet deux-roues."""
+        if self.tracker_entity != self._watching:
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+        self._notify()
+
+    @callback
+    def _on_distance(self, meters: float) -> None:
+        if self.vehicle_id:
+            self._to_send += meters
+
+    @callback
+    def _send_distance(self, *, everything: bool = False) -> None:
+        """Envoie les km par tranches, et le reste à la fin de la tournée ou du trajet."""
+        vehicle_id = self.vehicle_id
+        moving = self.tracker.active or self.tracker.commuting
+        if vehicle_id is None or self._to_send < (
+            SEND_DISTANCE_M if moving and not everything else 1
+        ):
+            return
+        if add_distance(self.hass, vehicle_id, round(self._to_send / 1000, 3)):
+            self._to_send = 0.0
 
     @property
     def work_zone(self) -> str | None:
@@ -277,7 +335,8 @@ class TourManager:
         self.tracker.roll_periods(dt_util.now())
         self._handle_state(dt_util.utcnow())
 
-        watched = [self.tracker_entity]
+        self._watching = self.tracker_entity
+        watched = [self._watching]
         if self.work_zone:
             watched.append(self.work_zone)
         self.entry.async_on_unload(
@@ -333,9 +392,11 @@ class TourManager:
 
     # ------------------------------------------------------------ actions
 
-    def _position(self) -> tuple[str | None, float | None, float | None, float | None]:
+    def _position(
+        self, tracker: str | None = None
+    ) -> tuple[str | None, float | None, float | None, float | None]:
         """Lieu, latitude, longitude et précision actuels du traceur."""
-        state = self.hass.states.get(self.tracker_entity)
+        state = self.hass.states.get(tracker or self.tracker_entity)
         if state is None or state.state in ("unavailable", "unknown"):
             return None, None, None, None
         lat = state.attributes.get(ATTR_LATITUDE)
@@ -459,9 +520,11 @@ class TourManager:
 
     @callback
     def _notify(self) -> None:
+        self._send_distance()
         async_dispatcher_send(self.hass, self.signal)
 
     async def async_shutdown(self) -> None:
+        self._send_distance(everything=True)
         await self._store.async_save(self.tracker.state.to_dict())
 
 

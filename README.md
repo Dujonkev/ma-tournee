@@ -74,6 +74,7 @@ Tout est conservé si Home Assistant redémarre pendant une tournée.
 |---|---|
 | `binary_sensor` **En tournée** | Allumé du départ au retour; départ, km et arrêts de la tournée en cours en attributs |
 | `number` **Objectif de pourboires** / **Objectif d'arrêts** | Objectifs du jour (0 = pas d'objectif) |
+| `select` **Deux-roues utilisé** | Le scooter suivi, avec [Carnet deux-roues](https://github.com/Dujonkev/carnet-deux-roues) |
 | `binary_sensor` **Objectif du jour atteint** | Allumé quand tous les objectifs fixés sont atteints ; pourcentages en attributs |
 | `binary_sensor` **Trajet maison ↔ travail** | Allumé pendant le trajet (avec un lieu de travail) |
 | `event` **Activité de tournée** | Émet `tour_started`, `tour_ended` et `stop_detected` pour tes automatisations |
@@ -106,6 +107,17 @@ Les compteurs « aujourd'hui » repartent à zéro à minuit et ceux « cette se
 | Précision GPS minimale | 100 m | Les positions moins précises sont ignorées pour les km (voir ci-dessous) |
 
 Besoin de changer de téléphone ou de traceur GPS ? Utilise **Reconfigurer** sur l'intégration : ton historique (500 tournées) et tes statistiques sont conservés. Si le traceur ou la zone de travail disparaît, une alerte **Réparations** te prévient automatiquement.
+
+### 🛵 Plusieurs scooters
+
+Avec l'intégration [Carnet deux-roues](https://github.com/Dujonkev/carnet-deux-roues) (1.2 ou plus récente) :
+
+1. Ajoute chaque scooter dans Carnet deux-roues, avec son **traceur**. Laisse **Capteur de distance** vide.
+2. Dans Ma tournée, choisis le scooter du jour avec **Deux-roues utilisé**, sur un tableau de bord ou dans une automatisation.
+
+Ma tournée suit alors son traceur, et les km des tournées et des trajets avancent son carnet d'entretien. Tes totaux et ton historique restent communs.
+
+Choisis-le **avant de partir** : le changement est refusé pendant une tournée. Si le scooter choisi est déjà dehors, démarre la tournée à la main.
 
 ## 📱 Appli Android et actions
 

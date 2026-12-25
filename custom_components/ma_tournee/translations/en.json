@@ -175,6 +175,14 @@
       "objectif_arrets": {
         "name": "Daily stops goal"
       }
+    },
+    "select": {
+      "deux_roues": {
+        "name": "Vehicle used",
+        "state": {
+          "original": "Original tracker"
+        }
+      }
     }
   },
   "services": {
@@ -370,6 +378,9 @@
     },
     "no_history": {
       "message": "There are no completed tours in history."
+    },
+    "tour_in_progress": {
+      "message": "A tour is in progress: end it before changing vehicle."
     }
   }
 }

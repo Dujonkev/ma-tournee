@@ -118,6 +118,11 @@
       "objectif_arrets": {
         "default": "mdi:flag-checkered"
       }
+    },
+    "select": {
+      "deux_roues": {
+        "default": "mdi:moped"
+      }
     }
   },
   "services": {
