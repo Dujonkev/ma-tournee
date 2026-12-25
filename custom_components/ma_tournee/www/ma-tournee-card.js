@@ -658,7 +658,8 @@ class MaTourneeCard extends HTMLElement {
         .mt-map-label {
           position: absolute;
           top: 8px;
-          left: 8px;
+          /* À droite : les boutons de zoom occupent le coin gauche. */
+          right: 8px;
           z-index: 450;
           background: rgba(11, 15, 20, 0.78);
           color: #e6edf3;

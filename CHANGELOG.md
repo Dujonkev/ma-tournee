@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.10.1
+
+- **Carte** : les boutons de zoom ne cachent plus l'étiquette « Dernière tournée », placée maintenant à droite.
+
 ## 1.10.0
 
 - **Choix du scooter** : avec l'intégration [Carnet deux-roues](https://github.com/Dujonkev/carnet-deux-roues) (1.2 ou plus récente), l'entité **Deux-roues utilisé** choisit quel scooter est suivi. Ma tournée prend son traceur et envoie les km au bon carnet.
