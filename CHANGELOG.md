@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.9.1
+
+- **Reconfigurer** : l'intégration ne se recharge plus deux fois de suite après la modification.
+
 ## 1.9.0 — application Android 2.2
 
 - **Importer les contacts du téléphone** : liste à cocher, avec recherche et filtre « Avec adresse ». Les doublons et les clients déjà dans le carnet sont masqués. Une note « Codes : … » remplit les codes.
