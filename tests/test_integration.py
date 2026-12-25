@@ -1,5 +1,7 @@
 """Intégration complète dans Home Assistant."""
 
+from unittest.mock import AsyncMock
+
 from datetime import timedelta
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
@@ -131,7 +133,7 @@ async def test_work_zone_splits_commute(hass, freezer):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_reconfigure_tracker_preserves_entry_id(hass):
+async def test_reconfigure_tracker_preserves_entry_id(hass, monkeypatch):
     _pos(hass, "home", 0)
     hass.states.async_set(
         "device_tracker.scooter_v2", "home", {"latitude": HOME[0], "longitude": HOME[1]}
@@ -148,12 +150,15 @@ async def test_reconfigure_tracker_preserves_entry_id(hass):
         context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
     )
     assert result["type"] == "form"
+    reload = AsyncMock(wraps=hass.config_entries.async_reload)
+    monkeypatch.setattr(hass.config_entries, "async_reload", reload)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"tracker": "device_tracker.scooter_v2"}
     )
     await hass.async_block_till_done()
     assert result["type"] == "abort"
     assert result["reason"] == "reconfigure_successful"
+    assert reload.await_count == 1
     assert entry.data["tracker"] == "device_tracker.scooter_v2"
     assert entry.unique_id == "device_tracker.scooter_v2"
     assert await hass.config_entries.async_unload(entry.entry_id)
