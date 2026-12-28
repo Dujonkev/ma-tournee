@@ -51,6 +51,8 @@ const I18N = {
     goal: "Objectif du jour",
     reached: "Objectif atteint, bravo !",
     last7: "Pourboires des 7 derniers jours",
+    autoStopsOn: "Arrêts auto : ON",
+    autoStopsOff: "Arrêts auto : OFF",
   },
   en: {
     title: "Ma tournée",
@@ -88,6 +90,8 @@ const I18N = {
     goal: "Today's goal",
     reached: "Goal reached, well done!",
     last7: "Tips over the last 7 days",
+    autoStopsOn: "Auto stops: ON",
+    autoStopsOff: "Auto stops: OFF",
   },
 };
 
@@ -173,6 +177,21 @@ class MaTourneeCard extends HTMLElement {
       show_map: true,
       map_height: 240,
     };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "title", selector: { text: {} } },
+        { name: "show_map", selector: { boolean: {} } },
+        { name: "map_height", selector: { number: { min: 140, max: 500, step: 20, unit_of_measurement: "px", mode: "box" } } },
+        { name: "config_entry_id", selector: { text: {} } },
+      ],
+    };
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
   }
 
   setConfig(config) {
@@ -789,12 +808,15 @@ class MaTourneeCard extends HTMLElement {
     const gpxButton = displayed
       ? `<button id="mt-gpx" class="mt-btn compact" ${this._busy ? "disabled" : ""}>⬇ ${escapeHtml(t.exportGpx)}</button>`
       : "";
+    const autoStopsEnabled = this._data?.auto_stops !== false;
+    const autoStopsButton = `<button id="mt-auto-stops" class="mt-btn compact" ${this._busy ? "disabled" : ""}>${autoStopsEnabled ? "📍" : "✋"} ${escapeHtml(autoStopsEnabled ? t.autoStopsOn : t.autoStopsOff)}</button>`;
 
     const actionsHtml = cur
       ? `
         <div class="mt-actions">
           <button id="mt-toggle-stop" class="mt-btn primary" ${this._busy ? "disabled" : ""}>＋ ${escapeHtml(t.addStop)}</button>
           <button id="mt-end" class="mt-btn danger" ${this._busy ? "disabled" : ""}>■ ${escapeHtml(this._confirmEnd ? t.confirmEnd : t.end)}</button>
+          ${autoStopsButton}
           ${gpxButton}
         </div>
       `
@@ -802,6 +824,7 @@ class MaTourneeCard extends HTMLElement {
         <div class="mt-actions">
           <button id="mt-start" class="mt-btn primary" ${this._busy ? "disabled" : ""}>▶ ${escapeHtml(t.start)}</button>
           <button id="mt-toggle-stop" class="mt-btn" ${this._busy ? "disabled" : ""}>＋ ${escapeHtml(t.addStop)}</button>
+          ${autoStopsButton}
           ${gpxButton}
         </div>
       `;
@@ -959,6 +982,28 @@ class MaTourneeCard extends HTMLElement {
 
     const gpxBtn = root.getElementById("mt-gpx");
     if (gpxBtn) gpxBtn.addEventListener("click", () => this._handleExportGpx());
+
+    const autoStopsBtn = root.getElementById("mt-auto-stops");
+    if (autoStopsBtn) {
+      autoStopsBtn.addEventListener("click", async () => {
+        if (!this._hass || this._busy) return;
+        const next = this._data?.auto_stops === false;
+        this._busy = true;
+        this._error = "";
+        this._renderContent();
+        try {
+          const payload = { enabled: next };
+          if (this._config.config_entry_id) payload.config_entry_id = this._config.config_entry_id;
+          await this._hass.callService("ma_tournee", "set_auto_stops", payload);
+          await this._fetchTours(true);
+        } catch (err) {
+          this._error = err?.message || String(err);
+        } finally {
+          this._busy = false;
+          this._renderContent();
+        }
+      });
+    }
 
     root.querySelectorAll("[data-kind]").forEach((btn) => {
       btn.addEventListener("click", () => {
