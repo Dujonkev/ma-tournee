@@ -217,6 +217,8 @@ class TourState:
     # Fin manuelle loin de la maison / du travail : pas de redémarrage
     # automatique avant d'y être repassé.
     hold_auto: bool = False
+    # Détection automatique des arrêts GPS (peut être coupée depuis l'appli).
+    auto_stops: bool = True
     # Tournées terminées, la plus ancienne d'abord (bornées à MAX_HISTORY).
     history: list[dict[str, Any]] = field(default_factory=list)
 
@@ -400,6 +402,8 @@ class TourTracker:
     def _check_anchor_stop(self, now: datetime) -> bool:
         """Enregistre un arrêt automatique si le traceur est immobile assez longtemps."""
         s = self.state
+        if self.stop_minutes <= 0 or not s.auto_stops:
+            return False
         if (
             s.mode == MODE_TOUR
             and not s.stop_counted
@@ -625,7 +629,12 @@ class TourTracker:
             if dist > STOP_RADIUS_M:
                 # Avant de réinitialiser l'ancre au départ, compter un arrêt si le
                 # traceur était immobile assez longtemps sans qu'un tic ne l'ait vu.
-                if not s.stop_counted and s.anchor_time:
+                if (
+                    self.stop_minutes > 0
+                    and s.auto_stops
+                    and not s.stop_counted
+                    and s.anchor_time
+                ):
                     anchor_dt = (now - datetime.fromisoformat(s.anchor_time)).total_seconds()
                     if (
                         anchor_dt >= self.stop_minutes * 60
@@ -661,6 +670,17 @@ class TourTracker:
         self.state.history.append(asdict(trip))
         if len(self.state.history) > MAX_HISTORY:
             del self.state.history[: len(self.state.history) - MAX_HISTORY]
+
+    def set_auto_stops(self, enabled: bool) -> bool:
+        """Active ou désactive la détection automatique des arrêts GPS."""
+        s = self.state
+        s.auto_stops = bool(enabled)
+        if not s.auto_stops:
+            s.stop_counted = False
+        else:
+            s.anchor_lat = s.anchor_lon = s.anchor_time = None
+            s.stop_counted = False
+        return s.auto_stops and self.stop_minutes > 0
 
     def start_manual(
         self, now: datetime, lat: float | None = None, lon: float | None = None

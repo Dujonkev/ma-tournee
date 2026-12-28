@@ -14,7 +14,7 @@
         },
         "data_description": {
           "tracker": "Un device_tracker ou une personne avec une position GPS (état « home » à la maison).",
-          "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison).",
+          "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison). Mettre à 0 pour désactiver les arrêts automatiques.",
           "consumption": "Pour estimer l'énergie à recharger.",
           "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km.",
           "work_zone": "Zone d'où partent les tournées (ex. le restaurant). Les trajets depuis la maison sont alors comptés à part. Vide = les tournées partent de la maison."
@@ -47,7 +47,7 @@
           "work_zone": "Lieu de travail (départ des tournées)"
         },
         "data_description": {
-          "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison).",
+          "stop_minutes": "Immobile pendant ce temps (rayon de 60 m) = un arrêt (une livraison). Mettre à 0 pour désactiver les arrêts automatiques.",
           "consumption": "Pour estimer l'énergie à recharger.",
           "max_accuracy": "Les positions moins précises sont ignorées pour le calcul des km.",
           "work_zone": "Zone d'où partent les tournées (ex. le restaurant). Les trajets depuis la maison sont alors comptés à part. Vide = les tournées partent de la maison."
@@ -353,6 +353,20 @@
         "tour_index": {
           "name": "Index de la tournée",
           "description": "Vide pour la tournée en cours (ou la dernière terminée), ou 0 pour la dernière terminée."
+        }
+      }
+    },
+    "set_auto_stops": {
+      "name": "Activer ou désactiver les arrêts automatiques",
+      "description": "Active ou coupe la détection automatique des arrêts GPS sans modifier tes autres réglages.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tournée",
+          "description": "Utile seulement s'il y a plusieurs entrées Ma tournée."
+        },
+        "enabled": {
+          "name": "Arrêts automatiques",
+          "description": "Désactivé = seuls les arrêts ajoutés manuellement sont comptés."
         }
       }
     }

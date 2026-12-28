@@ -178,3 +178,14 @@ export_gpx:
           min: 0
           max: 499
           mode: box
+
+set_auto_stops:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: ma_tournee
+    enabled:
+      required: true
+      selector:
+        boolean:

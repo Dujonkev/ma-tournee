@@ -14,7 +14,7 @@
         },
         "data_description": {
           "tracker": "A device_tracker or person with a GPS position (state \"home\" at home).",
-          "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery).",
+          "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery). Set to 0 to disable automatic stops.",
           "consumption": "Used to estimate the energy to recharge.",
           "max_accuracy": "Less accurate positions are ignored for distance.",
           "work_zone": "Zone tours start from (e.g. the restaurant). Trips from home are then counted separately. Empty = tours start from home."
@@ -47,7 +47,7 @@
           "work_zone": "Workplace (tours start here)"
         },
         "data_description": {
-          "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery).",
+          "stop_minutes": "Standing still this long (60 m radius) = one stop (a delivery). Set to 0 to disable automatic stops.",
           "consumption": "Used to estimate the energy to recharge.",
           "max_accuracy": "Less accurate positions are ignored for distance.",
           "work_zone": "Zone tours start from (e.g. the restaurant). Trips from home are then counted separately. Empty = tours start from home."
@@ -353,6 +353,20 @@
         "tour_index": {
           "name": "Tour index",
           "description": "Leave empty for the active tour (or last completed tour), or 0 for the most recent completed tour."
+        }
+      }
+    },
+    "set_auto_stops": {
+      "name": "Enable or disable automatic stops",
+      "description": "Toggles automatic GPS stop detection without changing your other settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tour",
+          "description": "Needed only if several Ma tournée entries exist."
+        },
+        "enabled": {
+          "name": "Automatic stops",
+          "description": "Off = only manually recorded stops are counted."
         }
       }
     }

@@ -945,6 +945,9 @@ public class MainActivity extends Activity {
             head.addView(k.text(data.optBoolean("manual") ? "Tournée en cours" : "Tournée détectée par le GPS", 15, k.onHero, true), Kit.weight());
             head.addView(k.text("depuis " + time(cur.optString("start")), 13.5f, Kit.alpha(k.onHero, 0xD9), false));
             c.addView(head);
+            if (data.has("auto_stops") && !data.optBoolean("auto_stops", true)) {
+                c.addView(k.text("Arrêts automatiques GPS désactivés", 12.5f, Kit.alpha(k.onHero, 0xD9), false));
+            }
             tourTimer = k.digits(elapsed(cur.optString("start")), 52, k.onHero);
             tourTimer.setPadding(0, k.dp(4), 0, k.dp(8));
             c.addView(tourTimer);
@@ -971,6 +974,9 @@ public class MainActivity extends Activity {
             col.setPadding(k.dp(14), 0, 0, 0);
             col.addView(k.text("Prêt à partir", 18, k.text, true));
             col.addView(k.text("Démarre ici, ou laisse le GPS du scooter détecter le départ.", 13.5f, k.muted, false));
+            if (data.has("auto_stops") && !data.optBoolean("auto_stops", true)) {
+                col.addView(k.text("Arrêts automatiques GPS désactivés", 12.5f, k.accent, false));
+            }
             head.addView(col, Kit.weight());
             c.addView(head);
             k.space(c, 16);
@@ -2096,9 +2102,18 @@ public class MainActivity extends Activity {
         String before = prefs.getString("theme", "auto");
         int[] theme = {"light".equals(before) ? 1 : "dark".equals(before) ? 2 : 0};
         int[] tiles = {prefs.getBoolean("map_tiles", true) ? 0 : 1};
+        boolean initialAutoStops = data != null && data.has("auto_stops")
+                ? data.optBoolean("auto_stops", true)
+                : prefs.getBoolean("auto_stops", true);
+        boolean[] autoStops = {initialAutoStops};
         if (!firstRun) {
             s.body.addView(k.section("Apparence", null, null));
             s.body.addView(k.liveSegmented(new String[]{"Automatique", "Clair", "Sombre"}, theme[0], i -> theme[0] = i));
+            s.body.addView(k.section("Arrêts automatiques GPS", null, null));
+            s.body.addView(k.liveSegmented(new String[]{"Activés", "Désactivés"}, autoStops[0] ? 0 : 1, i -> autoStops[0] = (i == 0)));
+            TextView autoHint = k.text("« Désactivés » coupe les arrêts détectés par immobilité GPS : seuls les arrêts saisis dans l'appli sont comptés.", 12.5f, k.muted, false);
+            autoHint.setPadding(k.dp(4), k.dp(8), 0, 0);
+            s.body.addView(autoHint);
             s.body.addView(k.section("Plan des tournées", null, null));
             s.body.addView(k.liveSegmented(new String[]{"Avec les rues", "Tracé seul"}, tiles[0], i -> tiles[0] = i));
             TextView t = k.text("« Avec les rues » télécharge le fond de carte depuis OpenStreetMap, qui voit donc la zone affichée.", 12.5f, k.muted, false);
@@ -2134,7 +2149,7 @@ public class MainActivity extends Activity {
                     e.remove("last_data").remove("widget_data");
                     data = null;
                 }
-                e.putString("url", u).putString("entry_id", entry).putString("theme", themes[theme[0]]).putBoolean("map_tiles", tiles[0] == 0);
+                e.putString("url", u).putString("entry_id", entry).putString("theme", themes[theme[0]]).putBoolean("map_tiles", tiles[0] == 0).putBoolean("auto_stops", autoStops[0]);
                 if (!firstRun) e.putString("goal_tips", goals[0].getText().toString().trim()).putString("goal_stops", goals[1].getText().toString().trim());
                 e.apply();
             } catch (Exception e) {
@@ -2144,6 +2159,12 @@ public class MainActivity extends Activity {
             s.dialog.dismiss();
             Widgets.update(this);
             Widgets.syncNow(this);
+            if (!firstRun && autoStops[0] != initialAutoStops) {
+                try {
+                    send("set_auto_stops", new JSONObject().put("enabled", autoStops[0]),
+                            autoStops[0] ? "Arrêts automatiques activés" : "Arrêts automatiques désactivés");
+                } catch (Exception ignored) { }
+            }
             if (!themes[theme[0]].equals(before)) { recreate(); return; }
             render(true);
             flushOfflineQueue(false);

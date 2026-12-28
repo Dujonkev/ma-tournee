@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 1.11.0 — application Android 2.3
+
+- **Arrêts automatiques GPS désactivables** :
+  - dans les **Réglages** de l'application Android (**Arrêts automatiques GPS : Activés / Désactivés**) pour ne compter que les arrêts ajoutés manuellement ;
+  - dans les options de l'intégration Home Assistant (**Arrêt compté après = 0 min** pour désactiver) ;
+  - nouvelle action `ma_tournee.set_auto_stops` pour activer ou couper la détection automatique des arrêts GPS à tout moment.
+
 ## 1.10.1
 
 - **Carte** : les boutons de zoom ne cachent plus l'étiquette « Dernière tournée », placée maintenant à droite.

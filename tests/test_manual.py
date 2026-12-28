@@ -211,3 +211,36 @@ def test_delete_tour_and_reclassify_last_tour():
         t.delete_tour(0)
     with pytest.raises(TourError):
         t.reclassify_last_tour()
+
+
+def test_disable_auto_stops_via_toggle_and_zero_minutes():
+    """Désactiver les arrêts automatiques (set_auto_stops ou stop_minutes=0) empêche tout arrêt GPS."""
+    t = TourTracker(stop_minutes=3)
+    t.roll_periods(T0)
+    t.start_manual(T0, 43.55, 6.97)
+    assert t.set_auto_stops(False) is False
+
+    t.update(T0 + timedelta(minutes=1), "away", 43.555, 6.975)
+    t.update(T0 + timedelta(minutes=10), "away", 43.555, 6.975)
+    t.tick(T0 + timedelta(minutes=11))
+    t.update(T0 + timedelta(minutes=12), "away", 43.57, 6.99)
+    assert t.state.current.stops == 0
+    assert t.state.today.stops == 0
+
+    t.add_delivery(T0 + timedelta(minutes=13), 43.57, 6.99, name="Client A", tip=2.0)
+    assert t.state.current.stops == 1
+    assert t.state.today.stops == 1
+
+    assert t.set_auto_stops(True) is True
+    t.update(T0 + timedelta(minutes=14), "away", 43.58, 7.00)
+    t.tick(T0 + timedelta(minutes=18))
+    assert t.state.current.stops == 2
+
+    t0 = TourTracker(stop_minutes=0)
+    t0.roll_periods(T0)
+    t0.start_manual(T0, 43.55, 6.97)
+    t0.update(T0 + timedelta(minutes=1), "away", 43.555, 6.975)
+    t0.tick(T0 + timedelta(minutes=15))
+    t0.update(T0 + timedelta(minutes=16), "away", 43.57, 6.99)
+    assert t0.state.current.stops == 0
+    assert t0.set_auto_stops(True) is False

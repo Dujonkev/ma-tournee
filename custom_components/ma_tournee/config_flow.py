@@ -52,7 +52,7 @@ def _options_schema(values: dict[str, Any]) -> dict[Any, Any]:
         ): selector.EntitySelector(selector.EntitySelectorConfig(domain="zone")),
         vol.Required(
             CONF_STOP_MINUTES, default=values.get(CONF_STOP_MINUTES, DEFAULT_STOP_MINUTES)
-        ): _box(1, 30, 1, "min"),
+        ): _box(0, 30, 1, "min"),
         vol.Required(
             CONF_CONSUMPTION, default=values.get(CONF_CONSUMPTION, DEFAULT_CONSUMPTION)
         ): _box(5, 300, 1, "Wh/km"),

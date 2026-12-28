@@ -66,6 +66,7 @@ from .const import (
     SERVICE_EXPORT_GPX,
     SERVICE_GET_TOURS,
     SERVICE_RECLASSIFY_LAST_TOUR,
+    SERVICE_SET_AUTO_STOPS,
     SERVICE_START,
     SIGNAL_EVENT,
     SIGNAL_UPDATE,
@@ -97,6 +98,7 @@ ATTR_KIND = "kind"
 ATTR_LIMIT = "limit"
 ATTR_STOP_INDEX = "stop_index"
 ATTR_TOUR_INDEX = "tour_index"
+ATTR_ENABLED = "enabled"
 
 _ENTRY = {vol.Optional(ATTR_ENTRY): cv.string}
 _POSITION = {
@@ -161,6 +163,12 @@ EXPORT_GPX_SCHEMA = vol.Schema(
         vol.Optional(ATTR_TOUR_INDEX): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=MAX_HISTORY - 1)
         ),
+    }
+)
+SET_AUTO_STOPS_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required(ATTR_ENABLED): cv.boolean,
     }
 )
 
@@ -485,6 +493,12 @@ class TourManager:
         self._commit(immediate=True)
         return reclassified
 
+    @callback
+    def set_auto_stops(self, enabled: bool) -> bool:
+        active = self.tracker.set_auto_stops(enabled)
+        self._commit(immediate=True)
+        return active
+
     def export_gpx(self, tour_index: int | None = None) -> dict[str, Any]:
         trip = self.tracker.get_trip(tour_index)
         gpx = trip_to_gpx(trip, name=self.entry.title)
@@ -504,6 +518,8 @@ class TourManager:
         return {
             "on_tour": self.tracker.active,
             "manual": s.manual_tour,
+            "auto_stops": s.auto_stops and self.tracker.stop_minutes > 0,
+            "stop_minutes": self.tracker.stop_minutes,
             "current": _trip_view(s.current, now) if s.current else None,
             "today": _totals_view(s.today),
             "week": _totals_view(s.this_week),
@@ -681,6 +697,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 translation_domain=DOMAIN, translation_key=err.key
             ) from err
 
+    async def _set_auto_stops(call: ServiceCall) -> ServiceResponse:
+        manager = _manager(hass, call)
+        active = manager.set_auto_stops(call.data[ATTR_ENABLED])
+        if not call.return_response:
+            return None
+        return {"auto_stops": active, "stop_minutes": manager.tracker.stop_minutes}
+
     hass.services.async_register(
         DOMAIN, SERVICE_START, _start, START_SCHEMA, supports_response=SupportsResponse.OPTIONAL
     )
@@ -735,6 +758,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _export_gpx,
         EXPORT_GPX_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_AUTO_STOPS,
+        _set_auto_stops,
+        SET_AUTO_STOPS_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
     return True
 

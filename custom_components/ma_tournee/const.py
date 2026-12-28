@@ -56,6 +56,7 @@ SERVICE_DELETE_STOP = "delete_stop"
 SERVICE_DELETE_TOUR = "delete_tour"
 SERVICE_RECLASSIFY_LAST_TOUR = "reclassify_last_tour"
 SERVICE_EXPORT_GPX = "export_gpx"
+SERVICE_SET_AUTO_STOPS = "set_auto_stops"
 
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"
 SIGNAL_EVENT = f"{DOMAIN}_event_{{}}"
@@ -71,6 +72,6 @@ ISSUE_WORK_ZONE_MISSING = "work_zone_missing"
 FRONTEND_URL_BASE = f"/{DOMAIN}_static"
 CARD_FILENAME = "ma-tournee-card.js"
 CARD_URL = f"{FRONTEND_URL_BASE}/{CARD_FILENAME}"
-CARD_VERSION = "1.10.1"
+CARD_VERSION = "1.11.0"
 
 STORAGE_VERSION = 1
