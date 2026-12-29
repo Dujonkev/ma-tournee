@@ -143,7 +143,10 @@ function formatDuration(minutes) {
 
 function formatMoney(amount, currency) {
   const n = Number(amount) || 0;
-  const formatted = Number.isInteger(n) ? String(n) : n.toFixed(2);
+  const formatted = n.toLocaleString("fr-FR", {
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
   // « EUR/h » → « €/h », « EUR » → « € ».
   const unit = String(currency || "").replace(/^EUR/, "€").replace(/^USD/, "$").replace(/^GBP/, "£");
   return unit ? `${formatted} ${unit}` : formatted;
@@ -766,7 +769,7 @@ class MaTourneeCard extends HTMLElement {
       ? `
         <div class="mt-live-grid">
           <div class="mt-stat">
-            <span class="mt-stat-val">${Number(cur.distance_km || 0).toFixed(1)} ${escapeHtml(t.km)}</span>
+            <span class="mt-stat-val">${Number(cur.distance_km || 0).toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
             <span class="mt-stat-lbl">${escapeHtml(t.km)}</span>
           </div>
           <div class="mt-stat">
@@ -870,7 +873,7 @@ class MaTourneeCard extends HTMLElement {
       </div>
       <div class="mt-kpi-grid">
         <div class="mt-stat">
-          <span class="mt-stat-val">${Number(kpi.distance_km || 0).toFixed(1)} ${escapeHtml(t.km)}</span>
+          <span class="mt-stat-val">${Number(kpi.distance_km || 0).toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
           <span class="mt-stat-lbl">${escapeHtml(t.km)}</span>
         </div>
         <div class="mt-stat">
@@ -891,7 +894,7 @@ class MaTourneeCard extends HTMLElement {
         </div>
         <div class="mt-stat">
           <span class="mt-stat-val">${escapeHtml(stopsPerH)}</span>
-          <span class="mt-stat-lbl">${escapeHtml(t.stopsPerHour)} · ${escapeHtml(tipsPerH)}</span>
+          <span class="mt-stat-lbl">${escapeHtml(t.stopsPerHour)}${tipsPerH && tipsPerH !== "—" ? ` · ${escapeHtml(tipsPerH)}` : ""}</span>
         </div>
       </div>
     `;
@@ -947,7 +950,7 @@ class MaTourneeCard extends HTMLElement {
     return `<div class="mt-sub">${escapeHtml(t.last7)}</div><div class="mt-days">${days
       .map(
         (d) =>
-          `<div class="mt-day"><b>${d.value ? escapeHtml(formatMoney(Math.round(d.value * 10) / 10, "")) : ""}</b><i style="height:${Math.round((64 * d.value) / max)}px"></i>${escapeHtml(d.label)}</div>`
+          `<div class="mt-day"><b>${d.value ? escapeHtml(formatMoney(Math.round(d.value * 10) / 10, currency)) : ""}</b><i style="height:${Math.round((64 * d.value) / max)}px"></i>${escapeHtml(d.label)}</div>`
       )
       .join("")}</div>`;
   }
