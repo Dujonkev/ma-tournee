@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 1.11.2
+
+- **Compatibilité Home Assistant 2027.1** : le lien avec Carnet deux-roues n'utilise plus `device_registry.async_get_device`, dépréciée (les kilomètres du jour arrivaient en erreur dans le bon carnet).
+
+## 1.11.1
+
+- **Éditeur visuel** de la carte, taille par défaut dans la grille des sections et bouton « Arrêts auto ».
+- **Carte** : nombres au format français, unité km unique et devise € sur les barres des 7 derniers jours.
+
 ## 1.11.0 — application Android 2.3
 
 - **Arrêts automatiques GPS désactivables** :
