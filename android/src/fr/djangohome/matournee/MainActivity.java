@@ -44,6 +44,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -435,40 +436,49 @@ public class MainActivity extends Activity {
             throw new HttpException(0, "Adresse de Home Assistant non configurée.");
         }
         HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + path).openConnection();
-        c.setRequestMethod(method);
-        c.setConnectTimeout(10_000);
-        c.setReadTimeout(30_000);
-        c.setRequestProperty("Authorization", "Bearer " + token());
-        c.setRequestProperty("Content-Type", "application/json");
-        if (body != null) {
-            c.setDoOutput(true);
-            try (OutputStream os = c.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        try {
+            c.setRequestMethod(method);
+            c.setConnectTimeout(10_000);
+            c.setReadTimeout(30_000);
+            // Le jeton ne suit jamais une redirection vers un autre site.
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("Authorization", "Bearer " + token());
+            c.setRequestProperty("Content-Type", "application/json");
+            if (body != null) {
+                c.setDoOutput(true);
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
             }
+            int code = c.getResponseCode();
+            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String response = read(in);
+            if (code == 401) throw new HttpException(code, "Jeton refusé par Home Assistant. Vérifie-le dans les réglages.");
+            if (code == 400 && response.contains("not found")) {
+                throw new HttpException(code, "Action introuvable : mets à jour l'intégration Ma tournée (1.3.0 ou plus).");
+            }
+            if (code >= 300) {
+                String message = response;
+                try { message = new JSONObject(response).optString("message", response); } catch (Exception ignored) { }
+                throw new HttpException(code, message.isEmpty() ? "Erreur HTTP " + code : message);
+            }
+            return response;
+        } finally {
+            c.disconnect();
         }
-        int code = c.getResponseCode();
-        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-        String response = read(in);
-        c.disconnect();
-        if (code == 401) throw new HttpException(code, "Jeton refusé par Home Assistant. Vérifie-le dans les réglages.");
-        if (code == 400 && response.contains("not found")) {
-            throw new HttpException(code, "Action introuvable : mets à jour l'intégration Ma tournée (1.3.0 ou plus).");
-        }
-        if (code >= 400) {
-            String message = response;
-            try { message = new JSONObject(response).optString("message", response); } catch (Exception ignored) { }
-            throw new HttpException(code, message.isEmpty() ? "Erreur HTTP " + code : message);
-        }
-        return response;
     }
 
     private static String read(InputStream in) throws Exception {
         if (in == null) return "";
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        in.close();
+        try (InputStream s = in) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = s.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > 8_000_000) throw new IOException("Réponse trop longue de Home Assistant.");
+            }
+        }
         return out.toString("UTF-8");
     }
 

@@ -46,16 +46,21 @@ public class WidgetSync extends JobService {
             c.setRequestMethod("POST");
             c.setConnectTimeout(10_000);
             c.setReadTimeout(20_000);
+            // Le jeton ne suit jamais une redirection vers un autre site.
+            c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization", "Bearer " + SecureStore.getString(prefs, "token").trim());
             c.setRequestProperty("Content-Type", "application/json");
             c.setDoOutput(true);
             try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
-            if (c.getResponseCode() >= 400) return null;
+            if (c.getResponseCode() >= 300) return null;
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = c.getInputStream()) {
                 byte[] buf = new byte[8192];
                 int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    if (out.size() > 4_000_000) return null;
+                }
             }
             return new JSONObject(out.toString("UTF-8")).optJSONObject("service_response");
         } finally { c.disconnect(); }
