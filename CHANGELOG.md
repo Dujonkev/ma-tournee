@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.11.3 — application Android 2.3.1
+
+- **Application Android 2.3.1** : blocage des redirections sur les requêtes authentifiées (`Bearer`), fermeture garantie des connexions HTTP en cas d'erreur (`try/finally`), et plafond mémoire sur les lectures API et widgets.
+
 ## 1.11.2
 
 - **Compatibilité Home Assistant 2027.1** : le lien avec Carnet deux-roues n'utilise plus `device_registry.async_get_device`, dépréciée (les kilomètres du jour arrivaient en erreur dans le bon carnet).
